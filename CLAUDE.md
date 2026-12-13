@@ -8,17 +8,20 @@ Continuous stacked difference-in-differences at the municipality (Census county 
 
 - Treatment: the muni resident EIT rate `dose_stack`, interacted with the binding cell (`treat_cell`: Inc-bind, Inc-becomes, Inc-nobind, reference NC). The SD resident rate enters the same way through `cell_sd` x `dose_sd`.
 - A worker's bill is `max(muni resident + SD resident, work-side nonresident)`. A cell is assigned once per municipality, from the home stack versus the nonresident rate the year before and the year of the first rate change. Inc-nobind is the within-design placebo.
-- Fixed effects `stack_muni + stack_year`. Clustering `~muni`. Controls: `share_police`, `share_streets`, `share_debt_svc`, `share_intergov`, and the muni, SD and county effective property-tax rates.
+- Sample: towns whose cell (municipal or SD side) rests on a filled-in pre-2012 nonresident rate are dropped (117 towns, 26 municipal side).
+- Fixed effects `stack_muni + stack_year[pre_level]` (`FE_STACK` in `config.R`): stack-year effects vary with the home stack the year before the event. Clustering `~muni`. Controls: `share_police`, `share_streets`, `share_debt_svc`, `share_intergov`, and the muni, SD and county effective property-tax rates.
 - Pre-trends: realized-dose event study (each unit's cumulative change at +5 as a constant tag) plus the four-test battery in `3_robustness.R`.
 
-Current headline (`data/results/headline_full_table.csv`), 2002 to 2019, log live-and-work per pp:
-Inc-bind -0.307 (0.139), Inc-becomes -0.149 (0.065), Inc-nobind -0.232 (0.087).
-Inc-bind event study: post -0.333, pre -0.054, joint Wald p = 0.58. The pre-slope and Act 32 split have not been rerun on 2002 to 2019.
-The paper still reports the old 2006 to 2019 numbers (Inc-bind -0.537), which came from controls that were blank before 2006.
+Current headline, main model M (`data/results/headline_full_table.csv`), 2002 to 2019, log live-and-work per pp:
+Inc-bind -0.499 (0.144), Inc-becomes -0.223 (0.055), Inc-nobind -0.098 (0.105). Pooled Inc -0.256 (0.053).
+Inc-bind event study: post -0.487, pre -0.011, joint Wald p = 0.95, linear pre-slope p = 0.42.
+Act 32 split, Inc-bind: pre-2012 -0.537 (0.187), post -0.389 (0.120).
+Robustness variants (`MODEL_VARIANT`, results in `data/results/variants/`): R1 filled rates kept, R2 no slopes, R3 balanced 2007-2014 cohorts. Inc-bind -0.394 / -0.418 / -0.558. `filled_noslopes` reproduces the earlier -0.307.
+Run with `Rscript run_pipeline.R all` (5-core cap via `scripts/helpers/rpar.R`). dCDH was not rerun on M; its paper table is from the filled-rate sample.
 
 ## Open issues (not yet fixed)
 
-- On 2002 to 2019 the Inc-nobind placebo is significant (-0.232, 0.087). Splitting live-and-work by LODES industry puts it on goods-producing job loss. Services alone gives Inc-bind -0.341 with a null placebo. Mechanism (residents moving vs. local jobs) is unresolved.
+- On the filled-rate sample without slopes the Inc-nobind placebo was significant (-0.232, 0.087); on M it is null (-0.098, p 0.35) but rests on 6 towns. Splitting live-and-work by LODES industry puts it on goods-producing job loss. Services alone gives Inc-bind -0.341 with a null placebo. Mechanism (residents moving vs. local jobs) is unresolved.
 - The paper says Sun and Abraham (lines ~652 and ~931), but `sunab()` is not run anywhere.
 - Erie's rate above the cap is an Act 205 pension surcharge, not an EIT increase. 16 Act 47 municipalities (Pittsburgh, Altoona, Johnstown, ...) are not in the estimation panel at all, so the Act 47 exclusion removes fewer cities than its list suggests.
 - `1_build_panels.R` rewrites `data/raw/pa_eit_rate_panel.csv`, so raw is not strictly download-only.

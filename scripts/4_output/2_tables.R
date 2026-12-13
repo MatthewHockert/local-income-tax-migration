@@ -10,12 +10,15 @@ suppressMessages({
 })
 
 source(here::here("scripts", "helpers", "helpers.R"))  # paths, panel/stack builder, shared helpers
+# tables and figures are built from the main model only; variants feed the variant table
+if (MODEL_VARIANT != "main") stop("Run this script with MODEL_VARIANT=main")
 
 # Flags ----
 RUN_PAPER_TABLES   <- TRUE    # all LaTeX table fragments -> tables/
 RUN_INTEXT_NUMBERS <- TRUE    # gates re-pinned to the post-property prose, 2026-08-06
 RUN_FLEX_DOSE_TABLE <- TRUE   # Appendix A flexible-dose ACR table
 RUN_POOLED_ROBUSTNESS_TABLES <- TRUE  # pooled versions of the Section 6 checks
+RUN_VARIANT_TABLE  <- TRUE    # main model next to the R1-R3 sample and slope variants
 RUN_WORKBOOK       <- FALSE  # PARKED 2026-10-29, not in the paper: all result CSVs -> results/all_results.xlsx
 
 # Paper tables ----
@@ -654,7 +657,7 @@ if (RUN_INTEXT_NUMBERS) local({
   inc_nobind_p <- live_work_coef("Inc-nobind", "p")
   n_obs <- headline$n[headline$outcome == "log_live_and_work"][1]
   # the typical increase five years out, typed in from cell_counts_summary.csv (dose_k5)
-  dose_inc_bind <- 0.243; dose_inc_becomes <- 0.384
+  dose_inc_bind <- 0.243; dose_inc_becomes <- 0.376
 
   revenue <- fread(file.path(RESULTS_DIR, "eit_revenue_offset.csv"))
   splits  <- fread(file.path(RESULTS_DIR, "eit_revenue_split.csv"))
@@ -670,7 +673,7 @@ if (RUN_INTEXT_NUMBERS) local({
       "Inc-bind typical-event log change  0.243*b",
       "Inc-bind typical-event percent change",
       "Inc-becomes effect on log live-and-work (per pp)",
-      "Inc-becomes typical-event log change  0.384*b",
+      "Inc-becomes typical-event log change  0.376*b",
       "Inc-becomes typical-event percent change",
       "Inc-nobind placebo (per pp; null)",
       "Inc-nobind placebo p-value",
@@ -683,9 +686,9 @@ if (RUN_INTEXT_NUMBERS) local({
       round(inc_becomes, 3), round(dose_inc_becomes * inc_becomes, 3), pct(dose_inc_becomes * inc_becomes),
       round(inc_nobind, 3), round(inc_nobind_p, 3), n_obs,
       round(revenue$beta_net[1], 3), round(offset_low, 3), round(offset_high, 3)),
-    paper_says = c("-0.537", "-41.6%", "-0.131", "-12.2%",
-                   "-0.250", "-0.096", "-9.2%", "null", "> 0.1", "—",
-                   "1.04", "~ 37%", "(five high-baseline)"),
+    paper_says = c("-0.499", "-39.3%", "-0.121", "-11.4%",
+                   "-0.223", "-0.084", "-8.0%", "-0.098", "0.349", "—",
+                   "not in paper", "not in paper", "not in paper"),
     source = c(rep("headline_full_table.csv  (sheet headline_decomp)", 9),
                "headline_full_table.csv",
                "eit_revenue_offset.csv  (sheet rev_offset)",
@@ -694,12 +697,12 @@ if (RUN_INTEXT_NUMBERS) local({
   fwrite(intext, file.path(RESULTS_DIR, "intext_numbers.csv"))
 
   stopifnot(
-    "Inc-bind log_LW drifted from -0.537"    = abs(inc_bind    - (-0.537)) < 0.01,
-    "Inc-becomes log_LW drifted from -0.250" = abs(inc_becomes - (-0.250)) < 0.01,
-    "Inc-nobind placebo no longer null"      = inc_nobind_p > 0.10,
-    "Estimation N changed from 171,451"      = n_obs == 171451L,
-    "EIT revenue net coef drifted from 1.04" = abs(revenue$beta_net[1] - 1.041) < 0.02,
-    "Low-baseline offset drifted from ~37%"  = abs(offset_low - 0.374) < 0.03)
+    "Inc-bind log_LW drifted from -0.499"    = abs(inc_bind    - (-0.499)) < 0.01,
+    "Inc-becomes log_LW drifted from -0.223" = abs(inc_becomes - (-0.223)) < 0.01,
+    "Inc-nobind placebo drifted from -0.098" = abs(inc_nobind  - (-0.098)) < 0.01,
+    "Estimation N changed from 198,567"      = n_obs == 198567L,
+    "EIT revenue net coef drifted from 1.18" = abs(revenue$beta_net[1] - 1.18) < 0.02,
+    "Low-baseline offset drifted from ~28%"  = abs(offset_low - 0.283) < 0.03)
   print(sprintf("[validation] in-text numbers reconcile: Inc-bind=%.3f (%.0f%%), Inc-becomes=%.3f, placebo p=%.2f, N=%s, rev_net=%.2f, offset_lo=%.0f%%",
                 inc_bind, pct(inc_bind), inc_becomes, inc_nobind_p, format(n_obs, big.mark = ","),
                 revenue$beta_net[1], 100 * offset_low))
@@ -934,6 +937,71 @@ if (RUN_POOLED_ROBUSTNESS_TABLES) local({
       file.path(TABLE_DIR, "pooled_pretrend_battery.tex"))
     message("Saved tables/pooled_pretrend_battery.tex")
   }
+})
+
+# Variant robustness table ----
+# The main model next to the three robustness variants, for the pooled
+# specification and each binding cell. Each cell shows the estimate, its SE and
+# the joint Wald p-value on the four event-study leads.
+if (RUN_VARIANT_TABLE) local({
+  outcomes <- c("share_live_in", "log_live_and_work", "log_in_commuters", "log_total_jobs")
+  header   <- c("Share live in muni", "Log(work in own muni)", "Log(in-commuters)", "Log(total jobs)")
+  variants <- c(main = "Main", r1_filled = "R1: filled rates kept", r2_noslopes = "R2: no pre-level slopes",
+                r3_balanced = "R3: balanced cohorts 2007--2014")
+  variant_dir <- function(v) if (v == "main") RESULTS_DIR else file.path(RESULTS_DIR, "variants", v)
+  read_variant <- function(v, file) {
+    path <- file.path(variant_dir(v), file)
+    if (file.exists(path)) fread(path) else NULL
+  }
+  missing <- names(variants)[!vapply(names(variants), function(v)
+    file.exists(file.path(variant_dir(v), "headline_full_table.csv")), TRUE)]
+  if (length(missing)) { message("variant table skipped, no results for: ", paste(missing, collapse = ", ")); return(invisible()) }
+
+  # three lines per variant: estimate with stars, (SE), [pre-trend Wald p]
+  variant_rows <- function(v, coef_file, term_pattern, es_file, es_filter) {
+    coefs <- read_variant(v, coef_file); es <- read_variant(v, es_file)
+    cells <- vapply(outcomes, function(outcome_name) {
+      row <- filter(coefs, outcome == outcome_name, term == term_pattern)
+      wald <- if (is.null(es)) NULL else filter(es_filter(es), outcome == outcome_name)
+      c(if (nrow(row)) paste0(fmt_est(row$est[1]), "\\sym{", sig_stars(row$p[1]), "}") else "---",
+        if (nrow(row)) fmt_se(row$se[1]) else "",
+        if (!is.null(wald) && nrow(wald)) sprintf("[%.2f]", wald$wald_pre_p[1]) else "")
+    }, character(3))
+    c(sprintf("    %s & %s \\\\", variants[[v]], paste(cells[1, ], collapse = " & ")),
+      sprintf("     & %s \\\\", paste(cells[2, ], collapse = " & ")),
+      sprintf("     & %s \\\\", paste(cells[3, ], collapse = " & ")))
+  }
+  panel <- function(title, coef_file, term_pattern, es_file, es_filter)
+    c(sprintf("    \\multicolumn{5}{l}{\\textit{%s}} \\\\", title),
+      unlist(lapply(names(variants), variant_rows, coef_file = coef_file, term_pattern = term_pattern,
+                    es_file = es_file, es_filter = es_filter)))
+  body <- c(
+    panel("A. Pooled increase", "pooled_full_table.csv", "direction_muni::Inc:dose_stack",
+          "pooled_es_cousub_att.csv", function(es) filter(es, direction == "Inc")),
+    "    \\midrule",
+    unlist(lapply(c("Inc-bind", "Inc-becomes", "Inc-nobind"), function(cell_name) c(
+      panel(sprintf("%s. %s", c(`Inc-bind` = "B", `Inc-becomes` = "C", `Inc-nobind` = "D")[[cell_name]], cell_name),
+            "headline_full_table.csv", sprintf("treat_cell::%s:dose_stack", cell_name),
+            "headline_es_att.csv", function(es) filter(es, cell == cell_name)),
+      if (cell_name != "Inc-nobind") "    \\midrule"))))
+  notes <- paste(
+    "Main drops municipalities whose binding cell, on the municipal or school-district side,",
+    "rests on a nonresident rate filled in from a later year, and lets the stack-year fixed",
+    "effects vary with the home rate the year before the increase. R1 keeps the filled rates.",
+    "R2 drops the pre-level slopes. R3 keeps only first increases in 2007 to 2014, which have",
+    "five observed years on each side. R3 has no Inc-nobind municipalities. Estimates are per",
+    "percentage point of the resident rate. SE clustered by municipality in parentheses. Joint",
+    "Wald p-value on the four event-study leads in brackets.",
+    "$^{*}p<0.10$, $^{**}p<0.05$, $^{***}p<0.01$.")
+  writeLines(c("\\begin{table}[H]", "  \\centering",
+               "  \\caption{Main model and robustness variants}", "  \\label{tab:variant_robustness}",
+               "  \\small", "  \\resizebox{\\textwidth}{!}{", "  \\begin{tabular}{lcccc}", "    \\toprule",
+               sprintf("    & %s \\\\", paste(header, collapse = " & ")), "    \\midrule",
+               body, "    \\bottomrule", "  \\end{tabular}", "  }", "  \\vspace{0.3em}",
+               "  \\begin{minipage}{0.95\\textwidth}", paste("    \\footnotesize \\textit{Notes:}", notes),
+               "  \\end{minipage}", "\\end{table}"),
+             file.path(TABLE_DIR, "variant_robustness.tex"))
+  message("Saved tables/variant_robustness.tex")
 })
 
 if (requireNamespace("beepr", quietly = TRUE)) beepr::beep()

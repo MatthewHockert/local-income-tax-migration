@@ -15,8 +15,8 @@ source(here::here("scripts", "helpers", "helpers.R"))  # paths, panel/stack buil
 setFixest_etable(signif.code = c("***" = 0.01, "**" = 0.05, "*" = 0.1))
 
 # Flags ----
-RUN_HEADLINE_ES <- TRUE
-RUN_POOLED_ES   <- TRUE
+RUN_HEADLINE_ES <- TRUE && run_section("headline_es")
+RUN_POOLED_ES   <- TRUE && run_section("pooled_es")
 
 # Shared setup ----
 env <- build_headline_env()
@@ -54,6 +54,7 @@ if (RUN_HEADLINE_ES || RUN_POOLED_ES) {
 
   es_stack <- build_es_stack(es_panel)
   es_stack[, stack_muni := paste0(stack, "_", muni)]
+  es_stack <- add_pre_level(es_stack)
   es_stack[, stack_year := paste0(stack, "_", year)]
   es_stack[, treat_cell_muni := factor(treat_cell_muni, levels = cell_levels)]
   es_stack[, cell_sd := factor(cell_sd, levels = cell_levels)]
@@ -76,7 +77,7 @@ mean_se <- function(ses) sqrt(mean(ses^2, na.rm = TRUE) / max(length(ses), 1))
 es_formula <- function(outcome) {
   as.formula(paste0(outcome, " ~ i(rel, realized_dose_muni, ref = -1) ",
                     "+ i(cell_sd, dose_sd, ref = 'NC') + ",
-                    ctrls_str, " | stack_muni + stack_year"))
+                    ctrls_str, " | ", FE_STACK))
 }
 
 # Headline realized-dose ES ----
@@ -91,7 +92,7 @@ if (RUN_HEADLINE_ES) local({
       # dose_stack is kept only so rows the headline drops are dropped here too
       model_data <- es_stack %>%
         filter(treat_cell_muni %in% c("NC", cell_name)) %>%
-        select(any_of(c("muni", "year", "stack_muni", "stack_year", "treat_cell_muni",
+        select(any_of(c("muni", "year", "stack_muni", "stack_year", FE_VARS, "treat_cell_muni",
                         "realized_dose_muni", "dose_stack", "rel",
                         "cell_sd", "dose_sd", outcome, ctrls))) %>%
         filter(complete.cases(.))
@@ -144,7 +145,7 @@ if (RUN_POOLED_ES) local({
     summary_rows <- list()
     for (outcome in outcomes) {
       model_data <- direction_data %>%
-        select(any_of(c("muni", "year", "stack", "stack_muni", "stack_year", "rel",
+        select(any_of(c("muni", "year", "stack", "stack_muni", "stack_year", FE_VARS, "rel",
                         "realized_dose_muni", "cell_sd", "dose_sd", outcome, ctrls))) %>%
         filter(complete.cases(.))
       if (nrow(model_data) == 0) next

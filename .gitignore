@@ -57,3 +57,4 @@ _archive_pre_trim/
 .RDataTmp
 __pycache__/
 .claude/
+fit_cache/

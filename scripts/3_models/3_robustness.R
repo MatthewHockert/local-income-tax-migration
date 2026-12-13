@@ -17,17 +17,17 @@ source(here::here("scripts", "helpers", "helpers.R"))  # paths, panel/stack buil
 setFixest_etable(signif.code = c("***" = 0.01, "**" = 0.05, "*" = 0.1))
 
 # Flags ----
-RUN_DCDH_POOLED <- TRUE   # ~5 min
-RUN_DCDH_BYCELL <- TRUE   # ~30 min
-RUN_ACT32       <- TRUE
-RUN_ACT47       <- TRUE
-RUN_PRETREND_BATTERY <- TRUE   # 4-test battery per cell (moved from stage 03)
+RUN_DCDH_POOLED <- FALSE  # ~5 min; not rerun on the main model, the paper's dCDH tables are from the filled-rate sample
+RUN_DCDH_BYCELL <- FALSE  # ~30 min; not rerun on the main model, as above
+RUN_ACT32       <- TRUE && run_section("act32")
+RUN_ACT47       <- TRUE && run_section("act47")
+RUN_PRETREND_BATTERY <- TRUE && run_section("battery")   # 4-test battery per cell (moved from stage 03)
 # DROPPED FROM THE PAPER 2026-07-30. Section 6.5 (dose-permutation
 # randomization inference) was cut, so this block no longer feeds anything.
 # The code is left in place, gated off, rather than deleted.
 RUN_DOSE_PERMUTATION <- FALSE  # randomization inference: shuffle dose magnitudes (~15 min)
-RUN_FAKE_TIMING      <- TRUE   # placebo cohorts 4 years early, pre-event data only
-RUN_POOLED_ROBUSTNESS <- TRUE  # the same battery, run on the pooled Inc specification
+RUN_FAKE_TIMING      <- TRUE && run_section("fake_timing")   # placebo cohorts 4 years early, pre-event data only
+RUN_POOLED_ROBUSTNESS <- TRUE && run_section("pooled_robustness")  # the same battery, run on the pooled Inc specification
 RUN_EVENT_BY_EVENT   <- FALSE  # PARKED 2026-10-29, not in the paper: one ATT per treated municipality (Cengiz et al. 2019, Online Appendix C)
 RUN_LEVEL_ADJUST     <- FALSE  # PARKED 2026-10-29, not in the paper: baseline-rate trend adjustment: tau0 x time (conditional parallel trends)
 RUN_STACK_QWEIGHTS   <- FALSE  # PARKED 2026-10-29, not in the paper: Wing-Freedman-Hollingsworth corrective Q-weights on the stacked design
@@ -241,13 +241,13 @@ if (RUN_ACT32) local({
     for (outcome in outcomes) {
       model_data <- period_stack %>%
         select(any_of(c(outcome, "dose_stack", "treat_cell", ctrls, "muni",
-                        "stack_muni", "stack_year"))) %>%
+                        "stack_muni", "stack_year", FE_VARS))) %>%
         filter(complete.cases(.))
       if (nrow(model_data) == 0) next
       model <- tryCatch(
         # note: no school-district term here, unlike the headline and the pooled split
         feols(as.formula(paste0(outcome, " ~ i(treat_cell, dose_stack, ref='NC') + ",
-                                ctrls_str, " | stack_muni + stack_year")),
+                                ctrls_str, " | ", FE_STACK)),
               data = model_data, cluster = ~muni),
         error = function(e) {
           message(sprintf("  %s %s err: %s", period, outcome, conditionMessage(e))); NULL })
@@ -336,13 +336,14 @@ if (RUN_ACT47) local({
       rbind(treated_rows, control_rows, fill = TRUE)[, c(list(
         muni = muni, year = year, treat_cell = treat_cell,
         stack = cohort_year, rel = year - cohort_year,
-        dose_muni = dose_muni, dose_sd = dose_sd, resident_eit = resident_eit,
+        dose_muni = dose_muni, dose_sd = dose_sd, resident_eit = resident_eit, home_stack = home_stack,
         dose_nr = dose_nr, cell_sd = cell_sd, cell_nr = cell_nr,
         log_live_and_work = log_live_and_work, log_in_commuters = log_in_commuters,
         log_total_jobs = log_total_jobs, share_live_in = share_live_in),
         mget(ctrls))]
     }), fill = TRUE)
     stacked[, stack_muni := paste0(stack, "_", muni)]
+    stacked <- add_pre_level(stacked)
     stacked[, stack_year := paste0(stack, "_", year)]
     stacked[, treat_cell := factor(treat_cell, levels = cell_levels)]
     stacked[is.na(dose_sd), dose_sd := 0]
@@ -357,12 +358,12 @@ if (RUN_ACT47) local({
   # returns the Inc-bind row for the summary and every coefficient for the appendix table
   fit_headline <- function(stack, outcome) {
     model_data <- stack %>%
-      select(all_of(c("muni", "year", "stack_muni", "stack_year", "treat_cell",
+      select(all_of(c("muni", "year", "stack_muni", "stack_year", FE_VARS, "treat_cell",
                       "dose_stack", "cell_sd", "dose_sd", outcome, ctrls))) %>%
       filter(complete.cases(.))
     model <- feols(as.formula(paste0(outcome, " ~ i(treat_cell, dose_stack, ref = 'NC') ",
                                      "+ i(cell_sd, dose_sd, ref = 'NC') + ",
-                                     ctrls_str, " | stack_muni + stack_year")),
+                                     ctrls_str, " | ", FE_STACK)),
                    data = model_data, cluster = ~muni)
     coefs <- as_tibble(model$coeftable, rownames = "term") %>%
       rename(est = Estimate, se = `Std. Error`, p = `Pr(>|t|)`)
@@ -414,6 +415,7 @@ if (RUN_PRETREND_BATTERY) local({
     stack_rows
   }), fill = TRUE)
   battery_stack[, stack_muni := paste0(stack, "_", muni)]
+  battery_stack <- add_pre_level(battery_stack)
   battery_stack[, stack_year := paste0(stack, "_", year)]
   battery_stack[, cell_sd := factor(cell_sd, levels = cell_levels)]
   battery_stack[, cell_nr := factor(cell_nr, levels = cell_levels)]
@@ -431,23 +433,23 @@ if (RUN_PRETREND_BATTERY) local({
   for (outcome in outcomes) for (group_name in names(battery_groups)) {
     group_stack <- filter(battery_stack, treat_cell_muni %in% c("NC", battery_groups[[group_name]]))
     model_data <- group_stack %>%
-      select(all_of(c("muni", "rel", "stack_muni", "stack_year", "realized_dose_muni",
+      select(all_of(c("muni", "rel", "stack_muni", "stack_year", FE_VARS, "realized_dose_muni",
                       "cell_sd", "dose_sd", outcome, ctrls))) %>%
       filter(complete.cases(.))
     if (!nrow(model_data)) next
     es_model <- tryCatch(feols(as.formula(paste0(outcome,
                   " ~ i(rel, realized_dose_muni, ref=-1) + i(cell_sd, dose_sd, ref='NC') + ",
-                  ctrls_str, " | stack_muni + stack_year")), model_data, cluster = ~muni),
+                  ctrls_str, " | ", FE_STACK)), model_data, cluster = ~muni),
                   error = function(e) NULL)
     if (is.null(es_model)) next
     pre_data <- group_stack %>%
       filter(rel < 0) %>%
-      select(all_of(c("muni", "dose_rel", "stack_muni", "stack_year",
+      select(all_of(c("muni", "dose_rel", "stack_muni", "stack_year", FE_VARS,
                       "cell_sd", "dose_sd", outcome, ctrls))) %>%
       filter(complete.cases(.))
     slope_model <- tryCatch(feols(as.formula(paste0(outcome,
                      " ~ dose_rel + i(cell_sd,dose_sd,ref='NC') + ",
-                     ctrls_str, " | stack_muni + stack_year")), pre_data, cluster = ~muni),
+                     ctrls_str, " | ", FE_STACK)), pre_data, cluster = ~muni),
                      error = function(e) NULL)
     rows[[length(rows) + 1L]] <- cbind(
       data.table(outcome = outcome, cell = group_name,
@@ -479,13 +481,13 @@ if (RUN_DOSE_PERMUTATION) local({
   n_perm <- as.integer(Sys.getenv("N_PERM", "500"))
   o <- "log_live_and_work"
   cols <- c("muni", "year", "treat_cell", "dose_stack", "cell_sd", "dose_sd",
-            "stack_muni", "stack_year", o, ctrls)
+            "stack_muni", "stack_year", FE_VARS, o, ctrls)
   d0 <- stk_muni[, ..cols]
   d0[is.na(dose_sd), dose_sd := 0]
   d0 <- d0[complete.cases(d0)]
   f <- as.formula(paste0(o, " ~ i(treat_cell, dose_perm, ref = 'NC')",
        " + i(cell_sd, dose_sd, ref = 'NC') + ", ctrls_str,
-       " | stack_muni + stack_year"))
+       " | ", FE_STACK))
   cells <- c("Inc-bind", "Inc-becomes", "Inc-nobind")
   get_betas <- function(m) {
     b <- coef(m)
@@ -578,19 +580,20 @@ if (RUN_FAKE_TIMING) local({
       stack_rows
     }), fill = TRUE)
     fake_stack[, stack_muni := paste0(stack, "_", muni)]
+    fake_stack <- add_pre_level(fake_stack)
     fake_stack[, stack_year := paste0(stack, "_", year)]
     fake_stack[, cell_fake := factor(cell_fake, levels = c("NC", "Inc-bind", "Inc-becomes", "Inc-nobind"))]
     fake_stack[, dose_fake := fifelse(rel >= 0, dose_tag, 0)]   # the town's real eventual increase, switched on at the fake date
     fake_stack[is.na(dose_sd), dose_sd := 0]
     for (outcome in outcomes) {
       model_data <- fake_stack %>%
-        select(all_of(c("muni", "rel", "stack_muni", "stack_year", "cell_fake",
+        select(all_of(c("muni", "rel", "stack_muni", "stack_year", FE_VARS, "cell_fake",
                         "dose_fake", "cell_sd", "dose_sd", outcome, ctrls))) %>%
         filter(complete.cases(.))
       if (!nrow(model_data)) next
       model <- tryCatch(feols(as.formula(paste0(outcome,
                  " ~ i(cell_fake, dose_fake, ref = 'NC') + i(cell_sd, dose_sd, ref = 'NC') + ",
-                 ctrls_str, " | stack_muni + stack_year")), model_data, cluster = ~muni),
+                 ctrls_str, " | ", FE_STACK)), model_data, cluster = ~muni),
                  error = function(e) NULL)
       if (is.null(model)) next
       rows[[length(rows) + 1L]] <- as_tibble(model$coeftable, rownames = "term") %>%
@@ -631,13 +634,13 @@ if (RUN_POOLED_ROBUSTNESS) local({
   fit_pooled <- function(data, outcome, dose_col = "dose_stack") {
     model_data <- data %>%
       select(any_of(c("muni", "direction_muni", dose_col, "direction_sd", "dose_sd",
-                      "stack_muni", "stack_year", outcome, ctrls))) %>%
+                      "stack_muni", "stack_year", FE_VARS, outcome, ctrls))) %>%
       filter(complete.cases(.))
     if (!nrow(model_data) || n_distinct(model_data$direction_muni) < 2) return(NULL)
     model <- tryCatch(suppressMessages(feols(as.formula(paste0(outcome,
                " ~ i(direction_muni, ", dose_col, ", ref='NC')",
                " + i(direction_sd, dose_sd, ref='NC') + ",
-               paste(ctrls, collapse = " + "), " | stack_muni + stack_year")),
+               paste(ctrls, collapse = " + "), " | ", FE_STACK)),
                data = model_data, cluster = ~muni, notes = FALSE)),
              error = function(e) NULL)
     if (is.null(model)) return(NULL)
@@ -696,6 +699,7 @@ if (RUN_POOLED_ROBUSTNESS) local({
     if (!nrow(fake_stack)) next
     fake_stack[, `:=`(rel = year - stack, stack_muni = paste0(stack, "_", muni),
                       stack_year = paste0(stack, "_", year))]
+    fake_stack <- add_pre_level(fake_stack)
     fake_stack[, direction_muni := factor(direction_fake, levels = c("NC", "Inc", "Dec"))]
     # note: the fake dose here is the rate level, not the realized increase used above
     fake_stack[, dose_fake := fifelse(rel >= 0 & direction_fake == "Inc", resident_eit, 0)]
@@ -844,7 +848,7 @@ if (RUN_LEVEL_ADJUST) local({
     sdv   <- if (spec == "decomp") "cell_sd"    else "direction_sd"
     f <- as.formula(paste0(o, " ~ i(", cellv, ", dose_stack, ref='NC') + i(",
                            sdv, ", dose_sd, ref='NC') + ", ctrls_str, extra,
-                           " | stack_muni + stack_year"))
+                           " | ", FE_STACK))
     tryCatch(feols(f, stk, cluster = ~muni, notes = FALSE), error = function(e) NULL)
   }
   grab <- function(m, spec, o, lab) {
@@ -880,11 +884,11 @@ if (RUN_LEVEL_ADJUST) local({
     keep <- c(cl, "NC")
     dd <- dat[as.character(treat_cell) %in% keep]
     cols <- c("muni","year","rel","treat_cell","realized_dose_muni","tau0",
-              "cell_sd","dose_sd","stack_muni","stack_year", o, ctrls)
+              "cell_sd","dose_sd","stack_muni","stack_year", FE_VARS, o, ctrls)
     cols <- intersect(cols, names(dd)); dd <- dd[, ..cols]; dd <- dd[complete.cases(dd)]
     if (!nrow(dd) || !sum(dd$treat_cell == cl)) return(NULL)
     f <- as.formula(paste0(o, " ~ i(rel, realized_dose_muni, ref = -1) + i(cell_sd, dose_sd, ref='NC') + ",
-                           ctrls_str, extra, " | stack_muni + stack_year"))
+                           ctrls_str, extra, " | ", FE_STACK))
     m <- tryCatch(feols(f, dd, cluster = ~muni, notes = FALSE), error = function(e) NULL)
     if (is.null(m)) return(NULL)
     ct <- as.data.table(m$coeftable, keep.rownames = "term")[grepl("^rel::", term)]
@@ -954,7 +958,7 @@ if (RUN_STACK_QWEIGHTS) local({
                                      default = NA_character_), levels = c("NC", "Inc"))]
 
   cols <- c("muni","stack","year","rel","treat_cell","cell_sd","direction_muni",
-            "direction_sd","dose_stack","dose_sd","tau0","stack_muni","stack_year",
+            "direction_sd","dose_stack","dose_sd","tau0","stack_muni","stack_year", FE_VARS,
             outs, ctrls)
   d <- stk[, ..cols]; d <- d[complete.cases(d)]
 
@@ -976,7 +980,7 @@ if (RUN_STACK_QWEIGHTS) local({
     sdv   <- if (spec == "decomp") "cell_sd"    else "direction_sd"
     f <- as.formula(paste0(o, " ~ i(", cellv, ", dose_stack, ref='NC') + i(",
                            sdv, ", dose_sd, ref='NC') + ", ctrls_str, extra,
-                           " | stack_muni + stack_year"))
+                           " | ", FE_STACK))
     if (is.null(wt)) feols(f, d, cluster = ~muni, notes = FALSE)
     else             feols(f, d, cluster = ~muni, weights = ~Q, notes = FALSE)
   }

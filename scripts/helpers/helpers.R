@@ -11,6 +11,14 @@ suppressMessages({
 
 # Config and paths ----
 source(here::here("scripts", "helpers", "config.R"))
+# machine-wide cap on busy R processes (RPAR_MAX, default 5); see run_pipeline.R
+source(here::here("scripts", "helpers", "rpar.R"))
+
+# Section switches ----
+# SECTIONS=headline,pooled runs only those sections of a script; the default runs
+# every section whose RUN_ flag is TRUE.
+SECTIONS <- strsplit(Sys.getenv("SECTIONS", "all"), ",")[[1]]
+run_section <- function(key) "all" %in% SECTIONS || key %in% SECTIONS
 
 # Merge and filter logging ----
 # Wrappers that print what a join or filter did, so no rows vanish without
@@ -297,6 +305,29 @@ build_headline_env <- function(max_year = 2019, K_stack = 5L) {
                         panel[cell_nr   %in% dec_cells, muni]))
   panel <- filter_check(panel, !panel$muni %in% dec_munis,
                         "drop decrease munis (Dec cells)", unit = "muni")
+
+  # A cell is read off the work rate the year before and the year of the first
+  # change. Before 2012 many work rates are filled in from later years, so when
+  # either year is filled, on the town or the school-district side, the cell is
+  # unknown and the town is dropped (main model).
+  filled_years <- rate_panel[!is.na(cousub_fips) & year <= max_year,
+                             .(work_rate_filled = any(nonres_imputed)), by = .(muni = cousub_fips, year)]
+  panel <- merge(panel, filled_years, by = c("muni", "year"), all.x = TRUE)
+  setorder(panel, muni, year)
+  panel[, lag_work_rate_filled := shift(work_rate_filled), by = muni]
+  inc_cells_all <- c("Inc-bind", "Inc-becomes", "Inc-nobind", "Inc-loses")
+  cell_rests_on_fill <- function(cell_col, cohort_col)
+    unique(panel[get(cell_col) %in% inc_cells_all & year == get(cohort_col) &
+                   !(work_rate_filled %in% FALSE & lag_work_rate_filled %in% FALSE), muni])
+  filled_munis <- union(cell_rests_on_fill("cell_muni", "c_muni"), cell_rests_on_fill("cell_sd", "c_sd"))
+  if (VARIANT$drop_filled)
+    panel <- filter_check(panel, !panel$muni %in% filled_munis,
+                          "drop towns whose cell rests on a filled-in work rate", unit = "muni")
+
+  # balanced variant: only towns whose first increase leaves 5 observed years each side
+  if (!is.null(VARIANT$cohorts))
+    panel <- filter_check(panel, is.na(panel$c_muni) | panel$c_muni %in% VARIANT$cohorts,
+                          "keep first increases in the balanced cohort years", unit = "muni")
   panel[, cell_muni := droplevels(cell_muni)]
   panel[, cell_sd   := droplevels(cell_sd)]
   panel[, cell_nr   := droplevels(cell_nr)]
@@ -340,6 +371,7 @@ build_headline_env <- function(max_year = 2019, K_stack = 5L) {
     level_col <- c(muni = "resident_eit", sd = "sd_eit",
                    nr = "muni_nonres_eit")[[side_tag]]
     stacked[, dose_stack := get(level_col)]
+    stacked <- add_pre_level(stacked)
     cell_levels <- c("NC", "Inc-bind", "Inc-becomes", "Inc-nobind",
                      "Dec-bind", "Dec-becomes-non", "Dec-nobind", "Inc-loses", "Dec-gains")
     stacked[, treat_cell := factor(treat_cell, levels = cell_levels)]
@@ -352,6 +384,19 @@ build_headline_env <- function(max_year = 2019, K_stack = 5L) {
 
   list(panel = panel, stk_muni = stk_muni, ctrls = ctrls,
        ctrls_str = paste(ctrls, collapse = " + "))
+}
+
+# Pre-increase level ----
+# Each town's home stack (town + school-district resident rate) the year before
+# its stack's event year. Slopes on it by stack-year compare each treated town
+# with control towns that started at a similar rate. NA when that year is missing.
+add_pre_level <- function(stack_data) {
+  stack_data <- as.data.table(stack_data)
+  pre_levels <- stack_data[year == stack - 1, .(pre_level = mean(home_stack, na.rm = TRUE)),
+                           by = .(stack, muni)]
+  pre_levels[!is.finite(pre_level), pre_level := NA_real_]
+  if ("pre_level" %in% names(stack_data)) stack_data[, pre_level := NULL]
+  merge(stack_data, pre_levels, by = c("stack", "muni"), all.x = TRUE)
 }
 
 # Realized dose ----

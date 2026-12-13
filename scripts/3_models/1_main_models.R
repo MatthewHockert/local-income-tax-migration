@@ -16,13 +16,13 @@ source(here::here("scripts", "helpers", "helpers.R"))  # paths, panel/stack buil
 setFixest_etable(signif.code = c("***" = 0.01, "**" = 0.05, "*" = 0.1))
 
 # Flags ----
-RUN_HEADLINE <- TRUE  # headline binding decomposition (8 outcomes) + validation gate
+RUN_HEADLINE <- TRUE && run_section("headline")  # headline binding decomposition (8 outcomes) + validation gate
 RUN_NOPROP   <- FALSE  # PARKED 2026-10-29, not in the paper: headline re-run WITHOUT the property effective-rate controls
-RUN_POOLED   <- TRUE  # pooled Inc/Dec per-pp + binary benchmark (cousub)
-RUN_REVENUE  <- TRUE  # log EIT revenue decomposition + ES + Laffer offset + splits
+RUN_POOLED   <- TRUE && run_section("pooled")  # pooled Inc/Dec per-pp + binary benchmark (cousub)
+RUN_REVENUE  <- TRUE && run_section("revenue")  # log EIT revenue decomposition + ES + Laffer offset + splits
 RUN_LEVELS_COMPARE <- FALSE  # PARKED 2026-10-29, not in the paper: headline + pooled re-run with the treatment in LEVELS
-RUN_PRE_BASELINES <- TRUE  # treated pre-period baselines under the results tables
-RUN_FLEX_DOSE <- TRUE  # headline + pooled re-run with a quadratic and a spline in the dose
+RUN_PRE_BASELINES <- TRUE && run_section("baselines")  # treated pre-period baselines under the results tables
+RUN_FLEX_DOSE <- TRUE && run_section("flex_dose")  # headline + pooled re-run with a quadratic and a spline in the dose
 RUN_REVENUE_TRADEOFF <- FALSE  # PARKED 2026-10-29, not in the paper: workers-vs-revenue tradeoff on ONE shared sample, and how it varies with the pre-existing rate
 
 # Shared setup ----
@@ -46,7 +46,7 @@ if (RUN_HEADLINE) local({
     # missing the outcome or a control
     model_data <- stack_data %>%
       select(any_of(c("muni", "year", "treat_cell", "dose_stack", "cell_sd", "dose_sd",
-                      "stack_muni", "stack_year", outcome, ctrls))) %>%
+                      "stack_muni", "stack_year", FE_VARS, outcome, ctrls))) %>%
       mutate(dose_sd = coalesce(dose_sd, 0)) %>%
       filter(complete.cases(.))
     if (nrow(model_data) == 0) return(NULL)
@@ -54,7 +54,7 @@ if (RUN_HEADLINE) local({
          " ~ i(treat_cell, dose_stack, ref='NC') ",
          "+ i(cell_sd, dose_sd, ref='NC') + ",
          paste(ctrls, collapse = " + "),
-         " | stack_muni + stack_year"))
+         " | ", FE_STACK))
     feols(formula, data = model_data, cluster = ~muni)
   }
 
@@ -74,11 +74,15 @@ if (RUN_HEADLINE) local({
   fwrite(coefs, file.path(RESULTS_DIR, "headline_full_table.csv"))
 
   # Validation gate ----
-  # Stop if an Inc-bind number moves more than 0.005 away from the paper.
+  # Stop if an Inc-bind number moves more than 0.005 away from the pinned value
+  # for this variant. filled_noslopes must reproduce the earlier headline exactly.
   # Only change these values when you mean to change the headline.
+  gate_values <- list(
+    main            = NULL,
+    filled_noslopes = c(log_live_and_work = -0.307, log_in_commuters = -0.091,
+                        log_total_jobs = -0.184, share_live_in = -0.068))
+  expected <- gate_values[[MODEL_VARIANT]]
   inc_bind_rows <- filter(coefs, grepl("Inc-bind:dose_stack", term))
-  expected <- c(log_live_and_work = -0.307, log_in_commuters = -0.091,
-                log_total_jobs = -0.184, share_live_in = -0.068)
   for (outcome in names(expected)) {
     estimate <- inc_bind_rows$est[inc_bind_rows$outcome == outcome]
     if (length(estimate) != 1 || abs(estimate - expected[outcome]) > 0.005)
@@ -86,8 +90,8 @@ if (RUN_HEADLINE) local({
                    outcome, ifelse(length(estimate) == 1, sprintf("%.3f", estimate), "NA"),
                    expected[outcome]))
   }
-  print(paste("[validation] headline Inc-bind matches spec:",
-              "log_LW=-0.307 log_IC=-0.091 log_TJ=-0.184 share=-0.068"))
+  print(if (is.null(expected)) paste("[validation] no pinned values for variant", MODEL_VARIANT)
+        else paste("[validation] Inc-bind matches the pinned values for", MODEL_VARIANT))
 
   diagnostics <- bind_rows(lapply(names(models), function(outcome) {
     model <- models[[outcome]]
@@ -100,7 +104,7 @@ if (RUN_HEADLINE) local({
       dep_mean   = round(mean(dep_var, na.rm = TRUE), 4),
       dep_sd     = round(sd(dep_var, na.rm = TRUE), 4),
       cluster_n  = model$nobs_origin %/% 1L,  # NOT a cluster count: rows before fixest drops any. Nothing reads it.
-      fe         = "stack_muni + stack_year",
+      fe         = FE_STACK,
       se_type    = "cluster: muni"
     )
   }))
@@ -150,7 +154,7 @@ if (RUN_NOPROP) local({
 
   fit <- function(stk, outcome, use_ctrls, sample_ctrls) {
     cols <- c("muni", "year", "treat_cell", "dose_stack",
-              "cell_sd", "dose_sd", "stack_muni", "stack_year",
+              "cell_sd", "dose_sd", "stack_muni", "stack_year", FE_VARS,
               outcome, sample_ctrls)
     cols <- intersect(cols, names(stk))
     d <- stk[, ..cols]
@@ -161,7 +165,7 @@ if (RUN_NOPROP) local({
          " ~ i(treat_cell, dose_stack, ref='NC') ",
          "+ i(cell_sd, dose_sd, ref='NC') + ",
          paste(use_ctrls, collapse = " + "),
-         " | stack_muni + stack_year"))
+         " | ", FE_STACK))
     feols(f, data = d, cluster = ~muni)
   }
 
@@ -228,14 +232,14 @@ if (RUN_POOLED) local({
   outcomes <- c("log_live_and_work", "log_in_commuters", "log_out_commuters",
                 "log_total_jobs", "log_total_residents",
                 "share_live_in", "share_work_outside", "share_nonres")
-  fe_and_controls <- paste0(" + ", paste(ctrls, collapse = " + "), " | stack_muni + stack_year")
+  fe_and_controls <- paste0(" + ", paste(ctrls, collapse = " + "), " | ", FE_STACK)
 
   fit_pooled <- function(outcome) {
     model_data <- pooled_data %>%
       select(any_of(c("muni", "year", "direction_muni", "dose_stack", "direction_sd", "dose_sd",
                       "ever_muni_inc_post", "ever_muni_dec_post",
                       "ever_sd_inc_post", "ever_sd_dec_post",
-                      "stack_muni", "stack_year", outcome, ctrls))) %>%
+                      "stack_muni", "stack_year", FE_VARS, outcome, ctrls))) %>%
       mutate(dose_sd = coalesce(dose_sd, 0)) %>%
       filter(complete.cases(.))
     if (nrow(model_data) == 0) return(NULL)
@@ -353,6 +357,7 @@ if (RUN_REVENUE) local({
       stack_rows
     }), fill = TRUE)
     stacked[, stack_muni := paste0(stack, "_", muni)]
+    stacked <- add_pre_level(stacked)
     stacked[, stack_year := paste0(stack, "_", year)]
     # note: unlike the headline, the dose here is the change, not the level,
     # so this sample is slightly different
@@ -366,9 +371,9 @@ if (RUN_REVENUE) local({
   }
 
   model_vars <- c("log_eit_revenue", "treat_cell", "dose_stack", "cell_sd", "dose_sd",
-                  "stack_muni", "stack_year", "muni", ctrls)
+                  "stack_muni", "stack_year", FE_VARS, "muni", ctrls)
   revenue_formula <- as.formula(paste0("log_eit_revenue ~ i(treat_cell, dose_stack, ref='NC') ",
-                      "+ i(cell_sd, dose_sd, ref='NC') + ", ctrls_str, " | stack_muni + stack_year"))
+                      "+ i(cell_sd, dose_sd, ref='NC') + ", ctrls_str, " | ", FE_STACK))
 
   # the headline regression with log EIT revenue as the outcome
   model_data <- build_revenue_stack(panel, "cell_muni", cell_levels) %>%
@@ -402,6 +407,7 @@ if (RUN_REVENUE) local({
     stack_rows
   }), fill = TRUE)
   es_stack[, stack_muni := paste0(stack, "_", muni)]
+  es_stack <- add_pre_level(es_stack)
   es_stack[, stack_year := paste0(stack, "_", year)]
   es_stack[, tcell := factor(tcell, levels = cell_levels)]
   es_stack[, cell_sd := factor(as.character(cell_sd), levels = cell_levels)]
@@ -409,10 +415,10 @@ if (RUN_REVENUE) local({
   es_stack[is.na(dose_sd), dose_sd := 0]
   es_stack[is.na(dose_nr), dose_nr := 0]
 
-  es_vars <- c("muni", "year", "stack_muni", "stack_year", "tcell", "realized_dose_muni", "rel",
+  es_vars <- c("muni", "year", "stack_muni", "stack_year", FE_VARS, "tcell", "realized_dose_muni", "rel",
                "cell_sd", "dose_sd", "log_eit_revenue", ctrls)
   es_formula <- as.formula(paste0("log_eit_revenue ~ i(rel, realized_dose_muni, ref=-1) + ",
-                 "i(cell_sd, dose_sd, ref='NC') + ", ctrls_str, " | stack_muni + stack_year"))
+                 "i(cell_sd, dose_sd, ref='NC') + ", ctrls_str, " | ", FE_STACK))
   es_coefs <- list()
   es_summary <- list()
   for (cell_name in inc_cells) {
@@ -546,7 +552,7 @@ if (RUN_LEVELS_COMPARE) local({
 
   fit <- function(o, group_var, muni_reg, sd_reg) {
     sd_group <- sd_counterpart[[group_var]]
-    cols <- intersect(c("muni", "year", "stack_muni", "stack_year",
+    cols <- intersect(c("muni", "year", "stack_muni", "stack_year", FE_VARS,
                         group_var, sd_group,
                         muni_reg, sd_reg, o, ctrls), names(stk))
     d <- stk[, ..cols]
@@ -561,7 +567,7 @@ if (RUN_LEVELS_COMPARE) local({
     f <- as.formula(paste0(o, " ~ i(", group_var, ", ", muni_reg, ", ref='NC')",
                            " + i(", sd_group, ", ", sd_reg, ", ref='NC') + ",
                            paste(ctrls, collapse = " + "),
-                           " | stack_muni + stack_year"))
+                           " | ", FE_STACK))
     m <- suppressMessages(feols(f, data = d, cluster = ~muni, notes = FALSE))
     ct <- as.data.table(m$coeftable, keep.rownames = "term")
     setnames(ct, c("Estimate", "Std. Error", "Pr(>|t|)"), c("est", "se", "p"),
@@ -709,12 +715,12 @@ if (RUN_FLEX_DOSE) local({
       # though no formula uses it: it keeps this sample equal to the headline's
       model_data <- flex_data %>%
         select(all_of(c("muni", cell_var, sd_cell_var, "dose", "dose2", basis_cols, "dose_sd",
-                        "dose_stack", "stack_muni", "stack_year", outcome, ctrls))) %>%
+                        "dose_stack", "stack_muni", "stack_year", FE_VARS, outcome, ctrls))) %>%
         filter(complete.cases(.))
       make_formula <- function(rhs) {
         as.formula(paste0(outcome, " ~ ", rhs, " + ",
                           sprintf("i(%s, dose_sd, ref='NC')", sd_cell_var), " + ",
-                          paste(ctrls, collapse = " + "), " | stack_muni + stack_year"))
+                          paste(ctrls, collapse = " + "), " | ", FE_STACK))
       }
       linear_model <- feols(make_formula(sprintf("i(%s, dose, ref='NC')", cell_var)),
                             model_data, cluster = ~muni, notes = FALSE)
@@ -804,7 +810,7 @@ if (RUN_REVENUE_TRADEOFF) local({
 
   cols <- c("muni", "year", "stack", "treat_cell", "cell_sd", "direction_muni", "direction_sd",
             "dose_stack", "dose_sd", "tau0", "dose_x_tau0",
-            "stack_muni", "stack_year", outs, ctrls_r)
+            "stack_muni", "stack_year", FE_VARS, outs, ctrls_r)
   d <- stk[, ..cols]; d <- d[complete.cases(d)]
   message(sprintf("[tradeoff] shared complete-cases sample: %s rows, %d munis",
                   format(nrow(d), big.mark = ","), uniqueN(d$muni)))
@@ -812,7 +818,7 @@ if (RUN_REVENUE_TRADEOFF) local({
   fml <- function(y, cellv, sdv, extra = "") as.formula(paste0(
     y, " ~ i(", cellv, ", dose_stack, ref='NC')", extra,
     " + i(", sdv, ", dose_sd, ref='NC') + ", paste(ctrls_r, collapse = " + "),
-    " | stack_muni + stack_year"))
+    " | ", FE_STACK))
 
   fit <- function(dd, y, spec, extra = "") {
     cellv <- if (spec == "decomp") "treat_cell" else "direction_muni"
@@ -934,7 +940,7 @@ if (RUN_REVENUE_TRADEOFF) local({
   fml_s <- function(y, cellv, sdv) as.formula(paste0(
     y, " ~ ", paste(sprintf("i(%s, %s, ref='NC')", cellv, bn), collapse = " + "),
     " + i(", sdv, ", dose_sd, ref='NC') + ", paste(ctrls_r, collapse = " + "),
-    " | stack_muni + stack_year"))
+    " | ", FE_STACK))
   # ATT(d) = (B(d) - B(0))'b, variance w'Vw.
   att_spline <- function(m, cellv, g, dgrid) {
     nm <- sprintf("%s::%s:%s", cellv, g, bn)

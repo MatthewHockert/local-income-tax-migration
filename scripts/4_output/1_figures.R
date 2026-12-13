@@ -16,6 +16,8 @@ suppressMessages({
 })
 
 source(here::here("scripts", "helpers", "helpers.R"))  # paths, panel/stack builder, shared helpers
+# tables and figures are built from the main model only; variants feed the variant table
+if (MODEL_VARIANT != "main") stop("Run this script with MODEL_VARIANT=main")
 
 # Flags ----
 RUN_SUMMARY_STATS        <- TRUE   # summary tables + rate ECDF/CDF + map + binding-levels figs
@@ -542,7 +544,7 @@ if (RUN_SPLINE_DOSE_RESPONSE) local({
     for (outcome in outcomes) {
       model_data <- spline_stack[as.character(treat_cell) %in% group_cells,
                                  c("muni", "dose", "cell_sd", "dose_sd", "treat_cell",
-                                   "stack_muni", "stack_year", outcome, ctrls), with = FALSE]
+                                   "stack_muni", "stack_year", FE_VARS, outcome, ctrls), with = FALSE]
       model_data <- model_data[complete.cases(model_data)]
       interior_knots <- quantile(model_data$dose[model_data$dose > 0], c(1/3, 2/3), na.rm = TRUE)
       boundary_knots <- c(0, max(model_data$dose[model_data$dose > 0], na.rm = TRUE))
@@ -550,7 +552,7 @@ if (RUN_SPLINE_DOSE_RESPONSE) local({
       basis_cols <- paste0("sp", seq_len(ncol(spline_basis)))
       model_data[, (basis_cols) := as.data.table(unclass(spline_basis))]
       model_data[, dose2 := dose^2]
-      rhs_rest <- paste0(" + ", sd_term, " + ", ctrls_str, " | stack_muni + stack_year")
+      rhs_rest <- paste0(" + ", sd_term, " + ", ctrls_str, " | ", FE_STACK)
       spline_model <- feols(as.formula(paste0(outcome, " ~ ", paste(basis_cols, collapse = " + "), rhs_rest)),
                             model_data, cluster = ~muni)
       linear_model <- feols(as.formula(paste0(outcome, " ~ dose", rhs_rest)), model_data, cluster = ~muni)
@@ -743,7 +745,7 @@ if (RUN_SPLINE_DOSE_RESPONSE) local({
   for (group_name in names(knot_groups)) {
     knot_data <- spline_stack[as.character(treat_cell) %in% c(knot_groups[[group_name]], "NC"),
                               c("muni", "dose", "cell_sd", "dose_sd", "treat_cell",
-                                "stack_muni", "stack_year", "log_live_and_work", ctrls), with = FALSE]
+                                "stack_muni", "stack_year", FE_VARS, "log_live_and_work", ctrls), with = FALSE]
     knot_data <- knot_data[complete.cases(knot_data)]
     treated_dose <- knot_data$dose[knot_data$dose > 0]
     knot_points[[group_name]] <- data.table(grp = group_name, dose = treated_dose)
@@ -823,6 +825,7 @@ if (RUN_FEOLS_ES_BYCELL) local({
     stack_rows
   }), fill = TRUE)
   es_stack[, stack_muni := paste0(stack, "_", muni)]
+  es_stack <- add_pre_level(es_stack)
   es_stack[, stack_year := paste0(stack, "_", year)]
   es_stack[, treat_cell_muni := factor(treat_cell_muni, levels = cell_levels)]
   es_stack[, cell_sd := factor(cell_sd, levels = cell_levels)]
@@ -841,11 +844,11 @@ if (RUN_FEOLS_ES_BYCELL) local({
     for (outcome in outcomes) {
       model_data <- es_stack %>%
         filter(treat_cell_muni %in% c("NC", group_cells)) %>%
-        select(all_of(c("muni", "rel", "stack_muni", "stack_year", "treat_cell_muni",
+        select(all_of(c("muni", "rel", "stack_muni", "stack_year", FE_VARS, "treat_cell_muni",
                         "realized_dose_muni", "cell_sd", "dose_sd", outcome, ctrls))) %>%
         filter(complete.cases(.))
       model <- feols(as.formula(paste0(outcome, " ~ i(rel, realized_dose_muni, ref = -1) + i(cell_sd, dose_sd, ref = 'NC')",
-                                       " + ", ctrls_str, " | stack_muni + stack_year")),
+                                       " + ", ctrls_str, " | ", FE_STACK)),
                      model_data, cluster = ~muni)
       coef_rows[[paste(group_name, outcome)]] <- as_tibble(model$coeftable, rownames = "term") %>%
         filter(grepl("^rel::", term)) %>%
