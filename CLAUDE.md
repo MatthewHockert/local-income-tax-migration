@@ -14,7 +14,7 @@ Continuous stacked difference-in-differences at the municipality (Census county 
 
 Current headline, main model M (`data/results/headline_full_table.csv`), 2002 to 2019, log live-and-work per pp:
 Inc-bind -0.499 (0.144), Inc-becomes -0.223 (0.055), Inc-nobind -0.098 (0.105). Pooled Inc -0.256 (0.053).
-Inc-bind event study: post -0.487, pre -0.009, joint Wald p = 0.95, linear pre-slope p = 0.42.
+Inc-bind event study: post -0.487, pre -0.009, joint Wald p = 0.95, linear pre-slope p = 0.42. Every event study (cell, pooled, battery, figure) runs on the rows of its per-point model since 2026-12-19.
 Act 32 split, Inc-bind: pre-2012 -0.537 (0.187), post -0.389 (0.120).
 Robustness variants (`MODEL_VARIANT`, results in `data/results/variants/`): R1 filled rates kept, R2 no slopes, R3 balanced 2007-2014 cohorts. Inc-bind -0.394 / -0.418 / -0.558. `filled_noslopes` reproduces the earlier -0.307.
 Run with `Rscript run_pipeline.R all` (5-core cap via `scripts/helpers/rpar.R`). dCDH (about 60 min) is not in `all`: run it with `Rscript run_pipeline.R dcdh`. Last run on M 2026-12-14.
@@ -30,14 +30,12 @@ Run with `Rscript run_pipeline.R all` (5-core cap via `scripts/helpers/rpar.R`).
   - Fake timing: the decomposition placebo uses the realized dose, the pooled placebo uses the rate level.
   - Pre-trend battery: the decomposition version ignores the joint Wald and uses a regression pre-slope. The pooled version needs Wald p >= 0.10 and fits its slope by lm() on the lead estimates.
   - The EIT revenue section uses the dose as a change from the pre-event mean, not the level.
-  - The pooled event study does not condition on dose_stack, so it runs on ~1,300 more rows than the pooled regression.
-  - The pre-trend battery builds its own event study and does not drop rows missing the rate level, so its joint Wald differs slightly from the cell event studies in `2_event_studies.R`, which do since 2026-12-18 (Inc-bind 0.950 against 0.949, Inc-nobind 0.28 against 0.49).
   - The averaged ATT SEs in `2_event_studies.R` treat event-time coefficients as independent.
-- The legal routes behind the 51 treated increases (`data/raw/pa_legal_routes/`) are hand-classified and the build scripts sit in that folder, outside git. `RUN_ROUTE_DROP` skips when the file is missing.
+- The legal routes behind the 51 treated increases (`data/raw/pa_legal_routes/`) are hand-classified, with 15 towns on weak evidence. The route file, its evidence table and the build scripts are force-added to git (the rest of `data/` is ignored). The source PDFs and the open-space referendum table are not.
 
 ## Working rules
 
-- Push scripts only. `data/`, `figures/`, `tables/` and PDFs stay out of git.
+- Push scripts only. `data/`, `figures/`, `tables/` and PDFs stay out of git. One exception: the hand-classified files in `data/raw/pa_legal_routes/` (add new ones with `git add -f`).
 - Never edit `manuscript/references.bib`. It is exported from Zotero. Hand over BibTeX instead.
 - R: tidyverse, with data.table only for the large merges and the panel and stack builds. Comments: `# Section ----` headings plus a line or two, and one-line notes where a decision is made.
 - Python: `~/packaging-test/pkg-test/bin/python`.

@@ -1059,6 +1059,58 @@ if (RUN_ROUTE_TABLE) local({
                "  \\end{minipage}", "\\end{table}"),
              file.path(TABLE_DIR, "route_drop_robustness.tex"))
   message("Saved tables/route_drop_robustness.tex")
+
+  # Appendix: one table per route, all four outcomes, with that route's towns dropped
+  all_coefs <- fread(coef_path); all_leads <- fread(es_path)
+  outcomes <- c("share_live_in", "log_live_and_work", "log_in_commuters", "log_total_jobs")
+  header   <- c("Share live in muni", "Log(work in own muni)", "Log(in-commuters)", "Log(total jobs)")
+  route_files <- c("Open space" = "open_space", "Home rule" = "home_rule",
+                   "Distress (Act 47, Act 205)" = "distress", "No exception needed" = "no_exception",
+                   "Occupation swap and unknown" = "swap_unknown")
+  route_captions <- c("Open space" = "open-space (Act 153)", "Home rule" = "home rule",
+                      "Distress (Act 47, Act 205)" = "distress (Act 47 and Act 205)",
+                      "No exception needed" = "no-exception",
+                      "Occupation swap and unknown" = "occupation-tax swap and unclassified")
+  for (group in names(route_files)) {
+    group_coefs <- filter(all_coefs, dropped == group); group_leads <- filter(all_leads, dropped == group)
+    # three lines per cell: estimate with stars, (SE), [pre-trend Wald p]
+    cell_rows <- function(cell_name) {
+      cells <- vapply(outcomes, function(outcome_name) {
+        row  <- filter(group_coefs, cell == cell_name, outcome == outcome_name)
+        wald <- filter(group_leads, cell == cell_name, outcome == outcome_name)
+        if (!nrow(row)) return(c("---", "", ""))
+        c(paste0(fmt_est(row$est[1]), "\\sym{", sig_stars(row$p[1]), "}"), fmt_se(row$se[1]),
+          if (nrow(wald)) sprintf("[%.2f]", wald$wald_pre_p[1]) else "")
+      }, character(3))
+      towns <- filter(group_coefs, cell == cell_name)$treated_towns[1]
+      c(sprintf("    %s & %s & %s \\\\", columns[[cell_name]], towns, paste(cells[1, ], collapse = " & ")),
+        sprintf("     & & %s \\\\", paste(cells[2, ], collapse = " & ")),
+        sprintf("     & & %s \\\\", paste(cells[3, ], collapse = " & ")),
+        "    \\addlinespace")
+    }
+    observations <- vapply(outcomes, function(outcome_name)
+      fmt_n(filter(group_coefs, outcome == outcome_name)$n[1]), character(1))
+    route_notes <- paste(
+      sprintf("The main model without the %d treated municipalities on this route.", group_coefs$towns_dropped[1]),
+      "Dropped municipalities leave the sample and do not become controls. Estimates are per",
+      "percentage point of the resident rate. SE clustered by municipality in parentheses. Joint",
+      "Wald p-value on the four event-study leads in brackets. Municipalities is the number of",
+      "treated municipalities left in the group.",
+      "$^{*}p<0.10$, $^{**}p<0.05$, $^{***}p<0.01$.")
+    out_name <- sprintf("route_drop_%s.tex", route_files[[group]])
+    writeLines(c("\\begin{table}[H]", "  \\centering",
+                 sprintf("  \\caption{Main model without the %s municipalities}", route_captions[[group]]),
+                 sprintf("  \\label{tab:route_%s}", route_files[[group]]),
+                 "  \\singlespacing", "  \\small", "  \\resizebox{\\textwidth}{!}{", "  \\begin{tabular}{lccccc}", "    \\toprule",
+                 sprintf("    Group & Municipalities & %s \\\\", paste(header, collapse = " & ")), "    \\midrule",
+                 unlist(lapply(names(columns), cell_rows)),
+                 sprintf("    Observations & & %s \\\\", paste(observations, collapse = " & ")),
+                 "    \\bottomrule", "  \\end{tabular}", "  }", "  \\vspace{0.3em}", "",
+                 "  \\begin{minipage}{0.95\\textwidth}", paste("    \\footnotesize \\textit{Notes:}", route_notes),
+                 "  \\end{minipage}", "\\end{table}"),
+               file.path(TABLE_DIR, out_name))
+    message("Saved tables/", out_name)
+  }
 })
 
 if (requireNamespace("beepr", quietly = TRUE)) beepr::beep()

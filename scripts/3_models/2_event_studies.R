@@ -141,14 +141,13 @@ if (RUN_POOLED_ES) local({
   run_pooled_es <- function(direction) {
     pooled_cells <- if (direction == "Inc") inc_cells else dec_cells
     direction_data <- filter(es_stack, as.character(treat_cell_muni) %in% c(pooled_cells, "NC"))
-    # note: unlike above, rows missing dose_stack stay in, so this sample is about
-    # 1,300 rows bigger than the pooled regression's
+    # dose_stack is kept only so rows the pooled regression drops are dropped here too
     coef_rows <- list()
     summary_rows <- list()
     for (outcome in outcomes) {
       model_data <- direction_data %>%
-        select(any_of(c("muni", "year", "stack", "stack_muni", "stack_year", FE_VARS, "rel",
-                        "realized_dose_muni", "cell_sd", "dose_sd", outcome, ctrls))) %>%
+        select(all_of(c("muni", "year", "stack", "stack_muni", "stack_year", FE_VARS, "rel",
+                        "realized_dose_muni", "dose_stack", "cell_sd", "dose_sd", outcome, ctrls))) %>%
         filter(complete.cases(.))
       if (nrow(model_data) == 0) next
       model <- tryCatch(feols(es_formula(outcome), data = model_data, cluster = ~muni),

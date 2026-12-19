@@ -70,7 +70,7 @@ Each model and output script is split into sections switched on by `RUN_*` flags
 | feols event study by cell | `1_figures.R` (`RUN_FEOLS_ES_BYCELL`) | `1_figures.R` |
 | dCDH table and figure | `3_robustness.R` (`RUN_DCDH_POOLED`, `RUN_DCDH_BYCELL`) | `2_tables.R`, `3_robustness.R` |
 | Act 32, Act 47, pre-trend battery, fake timing (headline and pooled) | `3_robustness.R` | `2_tables.R` |
-| Legal-route exclusion table | `3_robustness.R` (`RUN_ROUTE_DROP`), needs the hand-classified `data/raw/pa_legal_routes/treated_town_routes.csv` | `2_tables.R` (`RUN_ROUTE_TABLE`) |
+| Legal-route exclusion table, Appendix route tables and figures (`route_drop_*`, `route_es_*`) | `3_robustness.R` (`RUN_ROUTE_DROP`), reads the hand-classified `data/raw/pa_legal_routes/treated_town_routes.csv` (in git, see the README in that folder) | `2_tables.R` (`RUN_ROUTE_TABLE`), `1_figures.R` (`RUN_ROUTE_ES_FIGS`) |
 | Appendix A flexible-dose table | `1_main_models.R` (`RUN_FLEX_DOSE`) | `2_tables.R` (`RUN_INTEXT_NUMBERS`) |
 | Appendix A dose-response figures (`att_linear_*`, `att_flex_*`) | | `1_figures.R` (`RUN_SPLINE_DOSE_RESPONSE`) |
 

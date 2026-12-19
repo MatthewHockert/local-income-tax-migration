@@ -464,14 +464,13 @@ if (RUN_ROUTE_DROP) local({
                   integer(1)),
                 stacks = length(live_stacks), n = nobs(by_cell))
 
-    # event studies: one per cell against the controls, then all increases together.
-    # As in 2_event_studies.R, the pooled one keeps rows with a missing rate level
+    # event studies: one per cell against the controls, then all increases together,
+    # on the rows the per-point models use (dose_stack is selected only for that)
     fit_event_study <- function(cell_name) {
       keep_cells <- if (cell_name == "Pooled Inc") inc_cells else cell_name
       es_data <- sample %>%
         filter(as.character(treat_cell) %in% c("NC", keep_cells)) %>%
-        select(all_of(c(model_cols, "treat_cell", "rel", "realized_dose_muni", outcome,
-                        if (cell_name != "Pooled Inc") "dose_stack"))) %>%
+        select(all_of(c(model_cols, "treat_cell", "rel", "realized_dose_muni", "dose_stack", outcome))) %>%
         filter(complete.cases(.))
       if (!any(es_data$treat_cell != "NC")) return(NULL)
       model <- feols(as.formula(paste0(outcome, " ~ i(rel, realized_dose_muni, ref = -1) ",
@@ -544,6 +543,8 @@ if (RUN_PRETREND_BATTERY) local({
   battery_stack[is.na(dose_sd), dose_sd := 0]
   battery_stack[is.na(dose_nr), dose_nr := 0]
   battery_stack[, dose_rel := realized_dose_muni * rel]   # for the straight-line pre-trend test
+  # the rate level the headline regresses on: a row missing it drops there, so it drops in both tests here
+  battery_stack[, dose_stack := resident_eit]
 
   outcomes <- c("log_live_and_work", "log_in_commuters", "log_total_jobs", "share_live_in")
   battery_groups <- list(
@@ -556,7 +557,7 @@ if (RUN_PRETREND_BATTERY) local({
     group_stack <- filter(battery_stack, treat_cell_muni %in% c("NC", battery_groups[[group_name]]))
     model_data <- group_stack %>%
       select(all_of(c("muni", "rel", "stack_muni", "stack_year", FE_VARS, "realized_dose_muni",
-                      "cell_sd", "dose_sd", outcome, ctrls))) %>%
+                      "dose_stack", "cell_sd", "dose_sd", outcome, ctrls))) %>%
       filter(complete.cases(.))
     if (!nrow(model_data)) next
     es_model <- tryCatch(feols(as.formula(paste0(outcome,
@@ -567,7 +568,7 @@ if (RUN_PRETREND_BATTERY) local({
     pre_data <- group_stack %>%
       filter(rel < 0) %>%
       select(all_of(c("muni", "dose_rel", "stack_muni", "stack_year", FE_VARS,
-                      "cell_sd", "dose_sd", outcome, ctrls))) %>%
+                      "dose_stack", "cell_sd", "dose_sd", outcome, ctrls))) %>%
       filter(complete.cases(.))
     slope_model <- tryCatch(feols(as.formula(paste0(outcome,
                      " ~ dose_rel + i(cell_sd,dose_sd,ref='NC') + ",

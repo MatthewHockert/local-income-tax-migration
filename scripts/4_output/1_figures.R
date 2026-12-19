@@ -27,6 +27,7 @@ RUN_REVENUE_TRADEOFF_FIGS <- FALSE # PARKED 2026-10-29, not in the paper: worker
 RUN_COHORT_ATT_FIG <- FALSE # PARKED 2026-10-29, not in the paper: one ATT per stack, Cengiz-style event distribution
 RUN_LEVEL_ADJUST_FIG <- FALSE # PARKED 2026-10-29, not in the paper: realized-dose ES with and without the tau0 trend adjustment
 RUN_FEOLS_ES_BYCELL      <- TRUE   # feols realized-dose ES by group (twin of dcdh_bycell_es)
+RUN_ROUTE_ES_FIGS        <- TRUE   # event studies with each legal route's towns dropped (appendix)
 RUN_LAW_TIMELINE         <- TRUE   # PA local-tax statute timeline
 
 # Shared setup ----
@@ -808,7 +809,6 @@ if (RUN_FEOLS_ES_BYCELL) local({
   ctrls_str <- paste(ctrls, collapse = " + ")
   cell_levels <- c("NC", "Inc-bind", "Inc-becomes", "Inc-nobind", "Dec-bind", "Dec-becomes-non", "Dec-nobind")
   es_panel <- add_realized_dose(copy(env$panel), K = K)
-  # note: like the pooled event study, rows missing dose_stack stay in
 
   treated_munis <- unique(es_panel[cell_muni != "NC", .(muni, cohort = c_muni)])
   nc_munis <- unique(es_panel[cell_muni == "NC", muni])
@@ -832,6 +832,8 @@ if (RUN_FEOLS_ES_BYCELL) local({
   es_stack[, cell_nr := factor(cell_nr, levels = cell_levels)]
   es_stack[is.na(dose_sd), dose_sd := 0]
   es_stack[is.na(dose_nr), dose_nr := 0]
+  # the rate level the models regress on: a row missing it drops there, so it drops here
+  es_stack[, dose_stack := resident_eit]
 
   outcomes <- c("log_live_and_work", "log_in_commuters", "log_total_jobs", "share_live_in")
   groups <- list(pooled = c("Inc-bind", "Inc-becomes", "Inc-nobind"), incbind = "Inc-bind", incbecomes = "Inc-becomes")
@@ -845,7 +847,7 @@ if (RUN_FEOLS_ES_BYCELL) local({
       model_data <- es_stack %>%
         filter(treat_cell_muni %in% c("NC", group_cells)) %>%
         select(all_of(c("muni", "rel", "stack_muni", "stack_year", FE_VARS, "treat_cell_muni",
-                        "realized_dose_muni", "cell_sd", "dose_sd", outcome, ctrls))) %>%
+                        "realized_dose_muni", "dose_stack", "cell_sd", "dose_sd", outcome, ctrls))) %>%
         filter(complete.cases(.))
       model <- feols(as.formula(paste0(outcome, " ~ i(rel, realized_dose_muni, ref = -1) + i(cell_sd, dose_sd, ref = 'NC')",
                                        " + ", ctrls_str, " | ", FE_STACK)),
@@ -884,6 +886,48 @@ if (RUN_FEOLS_ES_BYCELL) local({
   ggsave(file.path(OUT_DIR, "feols_es_bycell.png"), plot, width = 9, height = 6, dpi = 300)
   event_study %>% filter(rel %in% c(-2, 3)) %>%
     transmute(group, outcome, rel, est = round(est, 3)) %>% arrange(group, outcome, rel) %>% print()
+})
+
+# Route-exclusion event studies ----
+# One figure per legal route: the event study with that route's towns dropped
+# (solid, with its 95% band) over the main model's (dashed). Per point of the
+# realized increase. Drawn from route_drop_es_coefs.csv (RUN_ROUTE_DROP in 3_robustness.R).
+if (RUN_ROUTE_ES_FIGS) local({
+  coefs_path <- file.path(RESULTS_DIR, "route_drop_es_coefs.csv")
+  if (!file.exists(coefs_path)) { message("route figures skipped: run 3_robustness.R with SECTIONS=route_drop first"); return(invisible()) }
+  outcome_labels <- c(log_live_and_work = "Log(work in own muni)", log_in_commuters = "Log(in-commuters)",
+                      log_total_jobs = "Log(total jobs)", share_live_in = "Share live in muni")
+  group_labels <- c("Pooled Inc" = "Pooled Increase", "Inc-bind" = "Inc-bind", "Inc-becomes" = "Inc-becomes")
+  group_colors <- c("Pooled Increase" = "#4d4d4d", "Inc-bind" = "#b2182b", "Inc-becomes" = "#2166ac")
+  route_files <- c("Open space" = "open_space", "Home rule" = "home_rule",
+                   "Distress (Act 47, Act 205)" = "distress", "No exception needed" = "no_exception",
+                   "Occupation swap and unknown" = "swap_unknown")
+  coefs <- fread(coefs_path) %>%
+    filter(cell %in% names(group_labels), rel >= -5, rel <= 5) %>%
+    select(dropped, outcome, cell, rel, est, se)
+  # the year before the change is the reference, drawn at 0
+  event_study <- bind_rows(coefs, distinct(coefs, dropped, outcome, cell) %>% mutate(rel = -1L, est = 0, se = 0)) %>%
+    mutate(lo = est - 1.96 * se, hi = est + 1.96 * se,
+           outcome_label = outcome_labels[outcome],
+           group_label = factor(group_labels[cell], levels = group_labels))
+  main_model <- filter(event_study, dropped == "None")
+  for (route in names(route_files)) {
+    plot <- ggplot(filter(event_study, dropped == route), aes(rel, est, color = group_label, fill = group_label)) +
+      geom_hline(yintercept = 0, linetype = "dashed", color = "grey50") +
+      geom_vline(xintercept = -0.5, linetype = "dotted", color = "grey60") +
+      geom_ribbon(aes(ymin = lo, ymax = hi), alpha = 0.12, color = NA) +
+      geom_line(data = main_model, linetype = "dashed", linewidth = 0.4) +
+      geom_line() + geom_point(size = 1) +
+      facet_wrap(~ outcome_label, scales = "free_y") +
+      scale_color_manual(values = group_colors, name = NULL) +
+      scale_fill_manual(values = group_colors, name = NULL) +
+      scale_x_continuous(breaks = -5:5) +
+      labs(x = "periods since rate change", y = "effect per percentage point") +
+      theme_bw(base_size = 10) + theme(legend.position = "bottom")
+    out_name <- sprintf("route_es_%s.png", route_files[[route]])
+    ggsave(file.path(OUT_DIR, out_name), plot, width = 9, height = 6, dpi = 300)
+    message("Saved figures/", out_name)
+  }
 })
 
 # Law timeline ----
