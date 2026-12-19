@@ -1021,7 +1021,7 @@ if (RUN_ROUTE_TABLE) local({
   row_labels <- c("None" = "None (main model)", "Open space" = "Open space (Act 153)", "Home rule" = "Home rule",
                   "Distress (Act 47, Act 205)" = "Distress (Act 47, Act 205)",
                   "No exception needed" = "No exception needed",
-                  "Occupation swap and unknown" = "Occupation-tax swap, unclassified")
+                  "Occupation-tax swap" = "Occupation-tax swap")
   # four lines per dropped route: estimate with stars, (SE), [pre-trend Wald p], towns left
   route_rows <- function(group) {
     cells <- vapply(names(columns), function(cell_name) {
@@ -1066,11 +1066,11 @@ if (RUN_ROUTE_TABLE) local({
   header   <- c("Share live in muni", "Log(work in own muni)", "Log(in-commuters)", "Log(total jobs)")
   route_files <- c("Open space" = "open_space", "Home rule" = "home_rule",
                    "Distress (Act 47, Act 205)" = "distress", "No exception needed" = "no_exception",
-                   "Occupation swap and unknown" = "swap_unknown")
+                   "Occupation-tax swap" = "occupation_swap")
   route_captions <- c("Open space" = "open-space (Act 153)", "Home rule" = "home rule",
                       "Distress (Act 47, Act 205)" = "distress (Act 47 and Act 205)",
                       "No exception needed" = "no-exception",
-                      "Occupation swap and unknown" = "occupation-tax swap and unclassified")
+                      "Occupation-tax swap" = "occupation-tax swap")
   for (group in names(route_files)) {
     group_coefs <- filter(all_coefs, dropped == group); group_leads <- filter(all_leads, dropped == group)
     # three lines per cell: estimate with stars, (SE), [pre-trend Wald p]
@@ -1111,6 +1111,43 @@ if (RUN_ROUTE_TABLE) local({
                file.path(TABLE_DIR, out_name))
     message("Saved tables/", out_name)
   }
+
+  # Appendix: the 51 treated towns with the law behind the first increase and its year
+  route_path <- file.path(RAW_DIR, "pa_legal_routes", "treated_town_routes.csv")
+  if (!file.exists(route_path)) { message("route town list skipped: ", route_path, " is not there"); return(invisible()) }
+  law_names <- c("Open space" = "Open space (Act 153 of 1996)", "Home rule" = "Home rule charter",
+                 "Act 47" = "Financial distress (Act 47 of 1987)",
+                 "Act 205" = "Distressed pension (Act 205 of 1984)",
+                 "Occupation-tax swap" = "Occupation-tax swap (Act 511, Chapter 4)",
+                 "Within Act 511" = "None needed (school district levies no EIT)")
+  towns <- fread(route_path) %>% as_tibble() %>%
+    mutate(law_key = names(law_names)[vapply(route, function(r) which(startsWith(r, names(law_names)))[1], integer(1))],
+           law = law_names[law_key],
+           # register names are upper case with TWP / BORO abbreviations
+           name = tools::toTitleCase(tolower(municipality)) %>%
+             sub(" Twp$", " Township", .) %>% sub(" Boro$", " Borough", .) %>% sub(" Mt ", " Mt. ", .) %>% sub("(^| )St ", "\\1St. ", .) %>% sub("Wilkes Barre", "Wilkes-Barre", .),
+           county = tools::toTitleCase(tolower(county))) %>%
+    arrange(match(law_key, names(law_names)), event_year, name)
+  stopifnot(!anyNA(towns$law))
+  # a rule between laws, and the law printed on its first row only
+  town_rows <- unlist(lapply(split(towns, factor(towns$law_key, levels = names(law_names))), function(group) c(
+    sprintf("    %s & %s & %s & %d \\\\", c(group$law[1], rep("", nrow(group) - 1)), group$name, group$county, as.integer(group$event_year)),
+    "    \\addlinespace")))
+  writeLines(c("\\begin{table}[H]", "  \\centering",
+               "  \\caption{Treated municipalities by the law behind the first rate increase}",
+               "  \\label{tab:route_towns}", "  \\singlespacing", "  \\scriptsize",
+               "  \\begin{tabular}{llll}", "    \\toprule",
+               "    Law & Municipality & County & Year \\\\", "    \\midrule",
+               head(town_rows, -1),
+               "    \\bottomrule", "  \\end{tabular}", "  \\vspace{0.3em}", "",
+               "  \\begin{minipage}{0.95\\textwidth}",
+               paste("    \\footnotesize \\textit{Notes:} The 51 municipalities in the estimation sample with a rate increase.",
+                     "Year is the first increase. The law is hand-classified from referendum records, the home rule list",
+                     "and the itemized rows of the state tax register. Easton's increase was to residents only in 2009,",
+                     "and the register itemizes the levy under Act 205 from 2016."),
+               "  \\end{minipage}", "\\end{table}"),
+             file.path(TABLE_DIR, "route_town_list.tex"))
+  message("Saved tables/route_town_list.tex")
 })
 
 if (requireNamespace("beepr", quietly = TRUE)) beepr::beep()

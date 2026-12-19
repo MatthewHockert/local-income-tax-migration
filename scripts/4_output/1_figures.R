@@ -901,7 +901,7 @@ if (RUN_ROUTE_ES_FIGS) local({
   group_colors <- c("Pooled Increase" = "#4d4d4d", "Inc-bind" = "#b2182b", "Inc-becomes" = "#2166ac")
   route_files <- c("Open space" = "open_space", "Home rule" = "home_rule",
                    "Distress (Act 47, Act 205)" = "distress", "No exception needed" = "no_exception",
-                   "Occupation swap and unknown" = "swap_unknown")
+                   "Occupation-tax swap" = "occupation_swap")
   coefs <- fread(coefs_path) %>%
     filter(cell %in% names(group_labels), rel >= -5, rel <= 5) %>%
     select(dropped, outcome, cell, rel, est, se)
@@ -931,25 +931,27 @@ if (RUN_ROUTE_ES_FIGS) local({
 })
 
 # Law timeline ----
-# Timeline of the Pennsylvania tax laws in the Institutional Background section.
+# Timeline for the Institutional Background section: the Sterling Act, Act 511,
+# the seven routes above the Act 511 limit, and Act 32 (enacted and effective).
 if (RUN_LAW_TIMELINE) local({
   statutes <- tibble(
-    year  = c(1932, 1965, 1972, 1984, 1987, 1998, 2001, 2006, 2008, 2012),
+    year  = c(1932, 1965, 1972, 1984, 1987, 1996, 1998, 2001, 2006, 2008, 2012),
     name  = c("Sterling Act", "Act 511", "Home Rule", "Act 205", "Act 47",
-              "Act 50", "Act 24", "Act 1", "Act 32 enacted", "Act 32 effective"),
+              "Act 153", "Act 50", "Act 24", "Act 1", "Act 32 enacted", "Act 32 effective"),
     desc  = c("Phila. wage tax\n(outside Act 32)",
               "Local Tax Enabling Act\n1% cap shared 50/50;\nresident credit",
               "Charter Law\n(residents only)",
               "Pension distress\n(may exceed cap,\nincl. nonresidents)",
               "Municipal distress\n(may exceed cap,\nincl. nonresidents)",
+              "Open-space tax\nby referendum\n(residents only)",
               "SD EIT to 1.5%\nby referendum",
               "SD occupation-tax swap;\nmunis added 2002",
               "Taxpayer Relief Act\n(SD EIT above cap\nby referendum)",
               "consolidated\nwithholding",
               "max-rule binding\nvia withholding"),
-    type  = c(rep("EIT statute", 9), "Binding date"),
-    # labels alternate above and below the line so the crowded 1998-2012 ones don't overlap
-    ypos  = c( 1.0, -1.0,  2.4, -2.4,  1.0, -1.0,  2.4, -2.4,  1.0, -1.0)) %>%
+    type  = c(rep("EIT statute", 10), "Binding date"),
+    # labels alternate above and below the line so the crowded 1996-2012 ones don't overlap
+    ypos  = c( 1.0, -1.0,  2.4, -2.4,  1.0, -1.0,  2.4, -2.4,  1.0, -1.0,  2.4)) %>%
     mutate(label = paste0(name, " (", year, ")\n", desc),
            face  = ifelse(type == "Binding date", "bold", "plain"))
 

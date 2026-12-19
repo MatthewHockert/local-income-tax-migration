@@ -31,7 +31,7 @@ Run with `Rscript run_pipeline.R all` (5-core cap via `scripts/helpers/rpar.R`).
   - Pre-trend battery: the decomposition version ignores the joint Wald and uses a regression pre-slope. The pooled version needs Wald p >= 0.10 and fits its slope by lm() on the lead estimates.
   - The EIT revenue section uses the dose as a change from the pre-event mean, not the level.
   - The averaged ATT SEs in `2_event_studies.R` treat event-time coefficients as independent.
-- The legal routes behind the 51 treated increases (`data/raw/pa_legal_routes/`) are hand-classified, with 15 towns on weak evidence. The route file, its evidence table and the build scripts are force-added to git (the rest of `data/` is ignored). The source PDFs and the open-space referendum table are not.
+- The legal routes behind the 51 treated increases (`data/raw/pa_legal_routes/`) are hand-classified and checked against the itemized rows of the DCED register (`build_record/register_check.py`). St. Marys is the one doubtful label. The route file, its evidence table and the build scripts are force-added to git (the rest of `data/` is ignored). The source PDFs and the open-space referendum table are not.
 
 ## Working rules
 

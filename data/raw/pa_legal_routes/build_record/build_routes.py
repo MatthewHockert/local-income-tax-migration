@@ -45,6 +45,9 @@ t[["route","basis"]]=[route(x) for x in t.itertuples()]
 # hand overrides from sources read on 2026-12-18
 ov={"MILFORD TWP":("Open space referendum (Act 153)","verified: Milford Twp Ordinance 144 calls a 5/15/2007 referendum swapping 2 mills for a 0.25 EIT; LandVote lists the vote as a bond, 62 percent yes","5/15/2007",62),
     "LOWER ALLEN TWP":("Occupation-tax swap (Act 511 Ch. 4)","verified: PennLive 2012-11 and 2012-12, referendum Nov 2012, EIT 0.5 to 0.6",None,None)}
+# register check, 2026-12-19 (build_record/register_check.py): a municipal occupation tax ends the year of the raise
+for n_ in ["BANGOR BORO","ARMSTRONG TWP"]:
+    ov[n_]=("Occupation-tax swap (Act 511 Ch. 4)","inferred from the DCED register: occupation tax the year before, none from the raise year; add-on itemized under Act 511 from 2016",None,None)
 for n,(r_,b_,d_,y_) in ov.items():
     i=t.municipality==n; assert i.sum()==1
     t.loc[i,"route"]=r_; t.loc[i,"basis"]=b_

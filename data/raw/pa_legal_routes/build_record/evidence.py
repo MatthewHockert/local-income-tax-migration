@@ -9,6 +9,8 @@ WECON = "https://library.weconservepa.org/library_items/2176/files/3033"
 HR = "https://dced.pa.gov/download/home-rule-pa-pdf/?wpdmdl=57752"
 A47 = "https://dced.pa.gov/local-government/act-47-financial-distress/"
 act47 = {"SHAMOKIN CITY": (2014, 2024), "HARRISBURG CITY": (2010, None)}
+REGISTER = "DCED tax register, itemized rows (data/raw/pa_eit_rate_panel.csv; build_record/register_check.py)"
+check = pd.read_csv("treated_town_register_check.csv", dtype={"muni": str}).set_index("muni")
 
 rows = []
 for x in t.itertuples():
@@ -32,32 +34,45 @@ for x in t.itertuples():
     elif route == "Home rule":
         proof = f"Home rule charter in effect since {int(x.home_rule_year)}"
         src = HR + " (Section VIII)"
-        grade = "C: authority only; raising ordinance not read"
+        proof += f"; no other law itemized in the register; nonresident rate at most {check.loc[x.muni, 'nonresident_rate_max_t_to_t5']:g} from t to t+5"
+        src += "; " + REGISTER
+        grade = "B: on the home rule list and consistent with the register; raising ordinance not read"
+        if x.municipality == "EASTON CITY":
+            proof = f"Home rule charter in effect since {int(x.home_rule_year)}; the 2009 raise was to residents only; the levy reaches nonresidents from 2013 and the register itemizes it under Act 205 from 2016"
+            grade = "B: home rule at the event; under Act 205 by t+4"
         if x.municipality == "ST MARYS CITY":
-            grade = "D: doubtful; handbook says the charter keeps Act 511 limits on non-real-estate taxes"
+            grade = "C: on the list, but the handbook says the charter keeps Act 511 limits on non-real-estate taxes"
         in_route = "yes: charter predates t and no PA charter has been repealed" if x.home_rule_year <= ev else "NO"
     elif route == "Act 47":
         d0, d1 = act47[x.municipality]
         proof = f"Designated distressed {d0}" + (f", rescinded {d1}" if d1 else ", not rescinded")
-        src = A47
-        grade = "C: designation dates only; court order for the rate not read"
+        proof += f"; register itemizes {check.loc[x.muni, 'register_itemized_as']}"
+        src = A47 + "; " + REGISTER
+        grade = "B: itemized as Act 47 in the register; court order for the rate not read"
         in_route = "yes: designated before t and through t+5" if d0 <= ev and (d1 is None or d1 > ev + 5) else "NO"
     elif route.startswith("Act 205"):
         if x.municipality == "HAZLETON CITY":
             proof = "2018 Act 47 Recovery Plan: 0.85 resident EIT levied under Act 205 (Ordinance 86-28); Table 2-5 shows it 2013-2018"
             src = "https://mail.hazletoncity.org/images/Hazleton_Act_47_Recovery_Plan_-_Final_June_1_2018.pdf"
-            grade = "A for 2013-2015, C for 2010-2012 (plan table starts 2013)"
+            proof += f"; register itemizes {check.loc[x.muni, 'register_itemized_as']}"
+            grade = "A for 2013-2015, B for 2010-2012 (plan table starts 2013)"
             in_route = "yes for 2013-2015; 2010-2012 inferred from the rate"
         elif x.municipality == "ERIE CITY":
-            proof = "City code imposes an Act 205 pension EIT (search excerpt, 2020 text); the 2003 levy not seen"
-            src = "https://ecode360.com/33835201"
-            grade = "D: excerpt only, wrong year"
-            in_route = "not verified"
+            proof = f"Register itemizes {check.loc[x.muni, 'register_itemized_as']}; city code imposes an Act 205 pension EIT (search excerpt); the 2003 ordinance not read"
+            src = REGISTER + "; https://ecode360.com/33835201"
+            grade = "B: itemized as Act 205 in the register; ordinance not read"
+            in_route = "itemized from 2015; 2003-2008 inferred from the unchanged rate"
         else:
-            proof = "City code has a separate pension special tax; Dec 2020 council minutes discuss the Act 205 EIT; the 2015 ordinance not seen"
-            src = "https://www.yorkcity.org/wp-content/uploads/2021/01/12-29-20-Council-Minutes.pdf"
-            grade = "D: excerpt only"
-            in_route = "2020 only; 2015-2019 not verified"
+            proof = f"Register itemizes {check.loc[x.muni, 'register_itemized_as']}; Dec 2020 council minutes discuss the Act 205 EIT; the 2015 ordinance not read"
+            src = REGISTER + "; https://www.yorkcity.org/wp-content/uploads/2021/01/12-29-20-Council-Minutes.pdf"
+            grade = "B: itemized as Act 205 in the register; ordinance not read"
+            in_route = "yes: itemized 2016-2020"
+    elif route.startswith("Occupation") and x.municipality != "LOWER ALLEN TWP":
+        c = check.loc[x.muni]
+        proof = f"Register shows a municipal occupation tax of {c.occupation_tax_t_minus_1:g} mills in t-1 and none from t; the add-on is itemized as {c.register_itemized_as}"
+        src = REGISTER
+        grade = "B: follows from the register; referendum record not found"
+        in_route = "yes: rate never falls below the post-event rate" if held else "NO"
     elif route.startswith("Occupation"):
         proof = "Voters approved replacing the occupation tax with a 0.1 EIT in Nov 2012; commissioners adopted it 26 Nov 2012"
         src = "https://www.pennlive.com/midstate/2012/12/in_lower_allen_township_taxes.html"
@@ -90,8 +105,8 @@ print(out[~out.route.str.startswith("Open")][["municipality", "cell", "event_yea
 
 # readable version
 with open("treated_town_route_evidence.md", "w") as f:
-    f.write("# Evidence for the route behind each treated rate increase\n\nBuilt 2026-12-18 by `build_record/evidence.py`. t is the event year. Rates are the municipal resident EIT rate from the DCED register.\n\n")
-    f.write("Grades: A = the document that sets the tax was read. B = the town is on an official list or the route follows from the rates. C = the town had the authority, but the ordinance that used it was not read. D = weak or doubtful. none = no evidence.\n\n")
+    f.write("# Evidence for the route behind each treated rate increase\n\nBuilt 2026-12-18 by `build_record/evidence.py`, updated 2026-12-19 with the register check (`build_record/register_check.py`). t is the event year. Rates are the municipal resident EIT rate from the DCED register.\n\n")
+    f.write("Grades: A = the document that sets the tax was read. B = the town is on an official list, the state tax register itemizes the levy under that law, or the route follows from the rates. C = doubtful.\n\n")
     for route, g in out.groupby("route", sort=False):
         f.write(f"## {route} ({len(g)})\n\n| Municipality | County | Cell | t | Municipal rate | Evidence | In the route t to t+5 | Grade | Source |\n|---|---|---|---|---|---|---|---|---|\n")
         for x in g.itertuples():

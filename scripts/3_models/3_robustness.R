@@ -406,7 +406,7 @@ if (RUN_ROUTE_DROP) local({
       route == "Home rule"             ~ "Home rule",
       grepl("^Act 47|^Act 205", route) ~ "Distress (Act 47, Act 205)",  # 5 towns, too few to drop one act at a time
       grepl("^Within Act 511", route)  ~ "No exception needed",
-      TRUE                             ~ "Occupation swap and unknown"))
+      grepl("^Occupation-tax swap", route) ~ "Occupation-tax swap"))
 
   treated <- as_tibble(stk_muni) %>%
     filter(treat_cell != "NC") %>%
@@ -430,7 +430,7 @@ if (RUN_ROUTE_DROP) local({
            direction_muni = to_direction(treat_cell), direction_sd = to_direction(cell_sd))
   outcomes <- c("share_live_in", "log_live_and_work", "log_in_commuters", "log_total_jobs")
   groups <- c("None", "Open space", "Home rule", "Distress (Act 47, Act 205)",
-              "No exception needed", "Occupation swap and unknown")
+              "No exception needed", "Occupation-tax swap")
   fe_and_controls <- paste0(" + ", ctrls_str, " | ", FE_STACK)
   model_cols <- c("muni", "stack_muni", "stack_year", FE_VARS, "cell_sd", "dose_sd", ctrls)
   coef_rows <- function(model, pattern) as_tibble(model$coeftable, rownames = "term") %>%
