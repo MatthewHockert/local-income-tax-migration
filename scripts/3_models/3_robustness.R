@@ -17,8 +17,8 @@ source(here::here("scripts", "helpers", "helpers.R"))  # paths, panel/stack buil
 setFixest_etable(signif.code = c("***" = 0.01, "**" = 0.05, "*" = 0.1))
 
 # Flags ----
-RUN_DCDH_POOLED <- FALSE  # ~5 min; not rerun on the main model, the paper's dCDH tables are from the filled-rate sample
-RUN_DCDH_BYCELL <- FALSE  # ~30 min; not rerun on the main model, as above
+RUN_DCDH_POOLED <- TRUE && run_section("dcdh_pooled")  # ~5 min
+RUN_DCDH_BYCELL <- TRUE && run_section("dcdh_bycell")  # ~30 min
 RUN_ACT32       <- TRUE && run_section("act32")
 RUN_ACT47       <- TRUE && run_section("act47")
 RUN_PRETREND_BATTERY <- TRUE && run_section("battery")   # 4-test battery per cell (moved from stage 03)
@@ -147,9 +147,7 @@ if (RUN_DCDH_POOLED) local({
     geom_ribbon(aes(ymin = ci_lo, ymax = ci_hi), alpha = 0.15, fill = "#2166ac") +
     geom_line(color = "#2166ac") + geom_point(color = "#2166ac", size = 1) +
     facet_wrap(~ outcome_label, scales = "free_y") +
-    labs(title = "dCDH (de Chaisemartin-D'Haultfoeuille) event study -- robustness to linear feols",
-         subtitle = "continuous treatment (resident rate level), non-negative weights; same headline sample",
-         x = "periods since rate change", y = "estimated effect (per unit of rate)") +
+    labs(x = "periods since rate change", y = "estimated effect (per unit of rate)") +
     theme_bw(base_size = 10)
   ggsave(file.path(OUT_DIR, "dcdh_vs_feols_es.png"), plot, width = 9, height = 6, dpi = 300)
   message("Saved data/results/dcdh_robustness.csv + figures/dcdh_vs_feols_es.png")
@@ -206,9 +204,7 @@ if (RUN_DCDH_BYCELL) local({
     facet_wrap(~ outcome_label, scales = "free_y") +
     scale_color_manual(values = group_colors, name = NULL) +
     scale_fill_manual(values = group_colors, name = NULL) +
-    labs(title = "dCDH event study by group -- non-negative-weight check on the decomposition",
-         subtitle = "continuous treatment (resident rate level); pooled vs Inc-bind vs Inc-becomes; same headline sample",
-         x = "periods since rate change", y = "estimated effect (per unit of rate)") +
+    labs(x = "periods since rate change", y = "estimated effect (per unit of rate)") +
     theme_bw(base_size = 10) + theme(legend.position = "bottom")
   ggsave(file.path(OUT_DIR, "dcdh_bycell_es.png"), plot, width = 9, height = 6, dpi = 300)
   message("Saved data/results/dcdh_bycell.csv + figures/dcdh_bycell_es.png")

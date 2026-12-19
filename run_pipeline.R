@@ -29,10 +29,12 @@ CHUNKS <- rbind(
     chunk    = c("models",  "es", "robustness", "figures",                       "tables"),
     script   = c(M,         ES,   RB,           "scripts/4_output/1_figures.R",  "scripts/4_output/2_tables.R"),
     sections = c("all",     "all", "all",       "all",                           "all"),
-    needs    = c("",        "",   "",           "models, es, robustness",        "models, es, robustness, figures, models:r1_filled, models:r2_noslopes, models:r3_balanced, es:r1_filled, es:r2_noslopes, es:r3_balanced, battery:r1_filled, battery:r2_noslopes, battery:r3_balanced"),
+    needs    = c("",        "",   "",           "models, es, robustness, dcdh",  "models, es, robustness, dcdh, figures, models:r1_filled, models:r2_noslopes, models:r3_balanced, es:r1_filled, es:r2_noslopes, es:r3_balanced, battery:r1_filled, battery:r2_noslopes, battery:r3_balanced"),
     in_all   = TRUE, args = "", variant = "main", stringsAsFactors = FALSE),
   variant_chunks("r1_filled"), variant_chunks("r2_noslopes"), variant_chunks("r3_balanced"),
-  transform(variant_chunks("filled_noslopes")[1, ], in_all = FALSE))   # reproduces the earlier headline: a refactor check
+  transform(variant_chunks("filled_noslopes")[1, ], in_all = FALSE),   # reproduces the earlier headline: a refactor check
+  data.frame(chunk = "dcdh", script = RB, sections = "dcdh_pooled,dcdh_bycell", needs = "",   # ~35 min, run on request
+             in_all = FALSE, args = "", variant = "main", stringsAsFactors = FALSE))
 MAX_CHUNKS <- as.integer(Sys.getenv("RUN_MAX_CHUNKS", "5"))  # chunk processes at once; the fits share RPAR_MAX slots
 
 # Arguments ----

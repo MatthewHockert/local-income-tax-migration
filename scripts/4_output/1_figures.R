@@ -879,9 +879,7 @@ if (RUN_FEOLS_ES_BYCELL) local({
     facet_wrap(~ outcome_label, scales = "free_y") +
     scale_color_manual(values = group_colors, name = NULL) +
     scale_fill_manual(values = group_colors, name = NULL) +
-    labs(title = "feols realized-dose event study by group -- twin of the dCDH figure",
-         subtitle = "beta_k x mean realized dose (level-at-mean-dose scale, comparable to dCDH); SD co-treatment controls",
-         x = "periods since rate change", y = "effect at mean dose") +
+    labs(x = "periods since rate change", y = "effect at mean dose") +
     theme_bw(base_size = 10) + theme(legend.position = "bottom")
   ggsave(file.path(OUT_DIR, "feols_es_bycell.png"), plot, width = 9, height = 6, dpi = 300)
   event_study %>% filter(rel %in% c(-2, 3)) %>%
