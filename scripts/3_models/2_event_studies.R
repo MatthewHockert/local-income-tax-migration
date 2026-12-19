@@ -62,6 +62,8 @@ if (RUN_HEADLINE_ES || RUN_POOLED_ES) {
   # a missing school-district or nonresident dose means no change: 0
   es_stack[is.na(dose_sd), dose_sd := 0]
   es_stack[is.na(dose_nr), dose_nr := 0]
+  # the rate level the headline regresses on: a row missing it drops there, so it drops here
+  es_stack[, dose_stack := resident_eit]
 }
 
 # pull the year-by-year coefficients out of one model
@@ -92,7 +94,7 @@ if (RUN_HEADLINE_ES) local({
       # dose_stack is kept only so rows the headline drops are dropped here too
       model_data <- es_stack %>%
         filter(treat_cell_muni %in% c("NC", cell_name)) %>%
-        select(any_of(c("muni", "year", "stack_muni", "stack_year", FE_VARS, "treat_cell_muni",
+        select(all_of(c("muni", "year", "stack_muni", "stack_year", FE_VARS, "treat_cell_muni",
                         "realized_dose_muni", "dose_stack", "rel",
                         "cell_sd", "dose_sd", outcome, ctrls))) %>%
         filter(complete.cases(.))

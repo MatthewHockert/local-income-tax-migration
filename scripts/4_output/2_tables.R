@@ -19,6 +19,7 @@ RUN_INTEXT_NUMBERS <- TRUE    # gates re-pinned to the post-property prose, 2026
 RUN_FLEX_DOSE_TABLE <- TRUE   # Appendix A flexible-dose ACR table
 RUN_POOLED_ROBUSTNESS_TABLES <- TRUE  # pooled versions of the Section 6 checks
 RUN_VARIANT_TABLE  <- TRUE    # main model next to the R1-R3 sample and slope variants
+RUN_ROUTE_TABLE    <- TRUE    # live-and-work estimates with each legal route's towns dropped
 RUN_WORKBOOK       <- FALSE  # PARKED 2026-10-29, not in the paper: all result CSVs -> results/all_results.xlsx
 
 # Paper tables ----
@@ -1002,6 +1003,62 @@ if (RUN_VARIANT_TABLE) local({
                "  \\end{minipage}", "\\end{table}"),
              file.path(TABLE_DIR, "variant_robustness.tex"))
   message("Saved tables/variant_robustness.tex")
+})
+
+# Route exclusion table ----
+# The live-and-work estimates with each legal route's towns dropped in turn
+# (RUN_ROUTE_DROP in 3_robustness.R). Each cell shows the estimate, its SE, the
+# joint Wald p-value on the four event-study leads and the treated towns left.
+if (RUN_ROUTE_TABLE) local({
+  coef_path <- file.path(RESULTS_DIR, "route_drop_robustness.csv")
+  es_path   <- file.path(RESULTS_DIR, "route_drop_es_att.csv")
+  if (!file.exists(coef_path) || !file.exists(es_path)) {
+    message("route table skipped: run 3_robustness.R with SECTIONS=route_drop first"); return(invisible())
+  }
+  coefs <- fread(coef_path) %>% filter(outcome == "log_live_and_work")
+  leads <- fread(es_path) %>% filter(outcome == "log_live_and_work")
+  columns <- c("Pooled Inc" = "Pooled", "Inc-bind" = "Inc-bind", "Inc-becomes" = "Inc-becomes", "Inc-nobind" = "Inc-nobind")
+  row_labels <- c("None" = "None (main model)", "Open space" = "Open space (Act 153)", "Home rule" = "Home rule",
+                  "Distress (Act 47, Act 205)" = "Distress (Act 47, Act 205)",
+                  "No exception needed" = "No exception needed",
+                  "Occupation swap and unknown" = "Occupation-tax swap, unclassified")
+  # four lines per dropped route: estimate with stars, (SE), [pre-trend Wald p], towns left
+  route_rows <- function(group) {
+    cells <- vapply(names(columns), function(cell_name) {
+      row  <- filter(coefs, dropped == group, cell == cell_name)
+      wald <- filter(leads, dropped == group, cell == cell_name)
+      if (!nrow(row)) return(c("---", "", "", ""))
+      c(paste0(fmt_est(row$est[1]), "\\sym{", sig_stars(row$p[1]), "}"), fmt_se(row$se[1]),
+        if (nrow(wald)) sprintf("[%.2f]", wald$wald_pre_p[1]) else "",
+        sprintf("$N=%d$", row$treated_towns[1]))
+    }, character(4))
+    towns_dropped <- filter(coefs, dropped == group)$towns_dropped[1]
+    c(sprintf("    %s & %d & %s \\\\", row_labels[[group]], towns_dropped, paste(cells[1, ], collapse = " & ")),
+      sprintf("     & & %s \\\\", paste(cells[2, ], collapse = " & ")),
+      sprintf("     & & %s \\\\", paste(cells[3, ], collapse = " & ")),
+      sprintf("     & & %s \\\\", paste(cells[4, ], collapse = " & ")),
+      if (group != tail(names(row_labels), 1)) "    \\addlinespace")
+  }
+  notes <- paste(
+    "Each row re-estimates the main model without the treated municipalities whose first rate",
+    "increase followed the named legal route. Dropped municipalities leave the sample and do not",
+    "become controls. A cohort year with no treated municipality left is dropped as well. The",
+    "outcome is the log of residents who work in their own municipality. Estimates are per",
+    "percentage point of the resident rate. SE clustered by municipality in parentheses. Joint",
+    "Wald p-value on the four event-study leads in brackets. $N$ is the number of treated",
+    "municipalities left in the cell. Routes are assigned from referendum records, the home rule",
+    "and distress lists and the rate register.",
+    "$^{*}p<0.10$, $^{**}p<0.05$, $^{***}p<0.01$.")
+  writeLines(c("\\begin{table}[H]", "  \\centering",
+               "  \\caption{Main model without the municipalities on each legal route}", "  \\label{tab:route_drop}",
+               "  \\singlespacing", "  \\small", "  \\begin{tabular}{lccccc}", "    \\toprule",
+               sprintf("    Route dropped & Dropped & %s \\\\", paste(columns, collapse = " & ")), "    \\midrule",
+               unlist(lapply(names(row_labels), route_rows)), "    \\bottomrule", "  \\end{tabular}",
+               "  \\vspace{0.3em}", "",
+               "  \\begin{minipage}{0.95\\textwidth}", paste("    \\footnotesize \\textit{Notes:}", notes),
+               "  \\end{minipage}", "\\end{table}"),
+             file.path(TABLE_DIR, "route_drop_robustness.tex"))
+  message("Saved tables/route_drop_robustness.tex")
 })
 
 if (requireNamespace("beepr", quietly = TRUE)) beepr::beep()

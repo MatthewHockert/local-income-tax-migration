@@ -21,6 +21,7 @@ RUN_DCDH_POOLED <- TRUE && run_section("dcdh_pooled")  # ~5 min
 RUN_DCDH_BYCELL <- TRUE && run_section("dcdh_bycell")  # ~30 min
 RUN_ACT32       <- TRUE && run_section("act32")
 RUN_ACT47       <- TRUE && run_section("act47")
+RUN_ROUTE_DROP  <- TRUE && run_section("route_drop")  # headline and pooled without each legal route's towns
 RUN_PRETREND_BATTERY <- TRUE && run_section("battery")   # 4-test battery per cell (moved from stage 03)
 # DROPPED FROM THE PAPER 2026-07-30. Section 6.5 (dose-permutation
 # randomization inference) was cut, so this block no longer feeds anything.
@@ -387,6 +388,131 @@ if (RUN_ACT47) local({
   fwrite(summary_table, file.path(RESULTS_DIR, "act47_robustness_cousub.csv"))
   fwrite(bind_rows(lapply(drop_fits, `[[`, "full")), file.path(RESULTS_DIR, "act47_full_table.csv"))
   message("Saved data/results/act47_robustness_cousub.csv + act47_full_table.csv")
+})
+
+# Leave-one-route-out ----
+# The headline and pooled models and their event studies again, each time without
+# the treated towns that raised their rate through one legal route (open space,
+# home rule, ...). The routes are hand-classified: data/raw/pa_legal_routes/README.md.
+if (RUN_ROUTE_DROP) local({
+  route_path <- file.path(RAW_DIR, "pa_legal_routes", "treated_town_routes.csv")
+  if (!file.exists(route_path)) {
+    message("[route_drop] skipped: ", route_path, " is not there (it comes with the data deposit)"); return(invisible())
+  }
+  routes <- fread(route_path, colClasses = list(character = "muni")) %>%
+    as_tibble() %>%
+    transmute(muni, route_group = case_when(
+      grepl("^Open space", route)      ~ "Open space",
+      route == "Home rule"             ~ "Home rule",
+      grepl("^Act 47|^Act 205", route) ~ "Distress (Act 47, Act 205)",  # 5 towns, too few to drop one act at a time
+      grepl("^Within Act 511", route)  ~ "No exception needed",
+      TRUE                             ~ "Occupation swap and unknown"))
+
+  treated <- as_tibble(stk_muni) %>%
+    filter(treat_cell != "NC") %>%
+    distinct(muni, treat_cell) %>%
+    left_join(routes, by = "muni")
+  message(sprintf("[route_drop] %d treated towns, %d with a route", nrow(treated), sum(!is.na(treated$route_group))))
+  # a treated town with no route (possible in the filled-rate variants) stays in every run
+  print(table(route = treated$route_group, cell = droplevels(treated$treat_cell), useNA = "ifany"))
+
+  inc_cells <- c("Inc-bind", "Inc-becomes", "Inc-nobind")
+  to_direction <- function(cell) {
+    cell <- as.character(cell)
+    factor(ifelse(cell == "NC", "NC", ifelse(startsWith(cell, "Inc"), "Inc", "Dec")), levels = c("NC", "Inc", "Dec"))
+  }
+  # each town's total increase by year 5, the event-study tag (same as 2_event_studies.R)
+  realized_dose <- add_realized_dose(copy(panel), K = 5L) %>% as_tibble() %>% distinct(muni, realized_dose_muni)
+  stack_data <- as_tibble(stk_muni) %>%
+    left_join(realized_dose, by = "muni") %>%
+    mutate(dose_sd = coalesce(dose_sd, 0),
+           cell_sd = factor(cell_sd, levels = cell_levels),
+           direction_muni = to_direction(treat_cell), direction_sd = to_direction(cell_sd))
+  outcomes <- c("share_live_in", "log_live_and_work", "log_in_commuters", "log_total_jobs")
+  groups <- c("None", "Open space", "Home rule", "Distress (Act 47, Act 205)",
+              "No exception needed", "Occupation swap and unknown")
+  fe_and_controls <- paste0(" + ", ctrls_str, " | ", FE_STACK)
+  model_cols <- c("muni", "stack_muni", "stack_year", FE_VARS, "cell_sd", "dose_sd", ctrls)
+  coef_rows <- function(model, pattern) as_tibble(model$coeftable, rownames = "term") %>%
+    filter(grepl(pattern, term)) %>% rename(est = Estimate, se = `Std. Error`, p = `Pr(>|t|)`)
+
+  fit_without <- function(group, outcome) {
+    drop_munis <- treated$muni[treated$route_group %in% group]
+    # a dropped town leaves the sample: it raised its rate, so it is not a control
+    sample <- filter(stack_data, !muni %in% drop_munis)
+    # a stack whose treated towns are all dropped is controls only, so it goes too
+    live_stacks <- unique(sample$stack[sample$treat_cell != "NC"])
+    sample <- filter(sample, stack %in% live_stacks)
+
+    # per-point models: by cell and pooled, on the same rows
+    model_data <- sample %>%
+      select(all_of(c(model_cols, "treat_cell", "direction_muni", "direction_sd", "dose_stack", outcome))) %>%
+      filter(complete.cases(.))
+    by_cell <- feols(as.formula(paste0(outcome, " ~ i(treat_cell, dose_stack, ref = 'NC') ",
+                                       "+ i(cell_sd, dose_sd, ref = 'NC')", fe_and_controls)),
+                     data = model_data, cluster = ~muni)
+    pooled <- feols(as.formula(paste0(outcome, " ~ i(direction_muni, dose_stack, ref = 'NC') ",
+                                      "+ i(direction_sd, dose_sd, ref = 'NC')", fe_and_controls)),
+                    data = model_data, cluster = ~muni)
+    towns_in_model <- model_data %>% filter(treat_cell != "NC") %>% distinct(muni, treat_cell)
+    estimates <- bind_rows(
+      coef_rows(by_cell, "^treat_cell::") %>% mutate(cell = sub("^treat_cell::([^:]+):.*$", "\\1", term)),
+      coef_rows(pooled, "^direction_muni::Inc") %>% mutate(cell = "Pooled Inc")) %>%
+      transmute(dropped = group, towns_dropped = length(drop_munis), outcome = outcome, cell, est, se, p,
+                treated_towns = vapply(cell, function(cell_name)
+                  if (cell_name == "Pooled Inc") nrow(towns_in_model) else sum(towns_in_model$treat_cell == cell_name),
+                  integer(1)),
+                stacks = length(live_stacks), n = nobs(by_cell))
+
+    # event studies: one per cell against the controls, then all increases together.
+    # As in 2_event_studies.R, the pooled one keeps rows with a missing rate level
+    fit_event_study <- function(cell_name) {
+      keep_cells <- if (cell_name == "Pooled Inc") inc_cells else cell_name
+      es_data <- sample %>%
+        filter(as.character(treat_cell) %in% c("NC", keep_cells)) %>%
+        select(all_of(c(model_cols, "treat_cell", "rel", "realized_dose_muni", outcome,
+                        if (cell_name != "Pooled Inc") "dose_stack"))) %>%
+        filter(complete.cases(.))
+      if (!any(es_data$treat_cell != "NC")) return(NULL)
+      model <- feols(as.formula(paste0(outcome, " ~ i(rel, realized_dose_muni, ref = -1) ",
+                                       "+ i(cell_sd, dose_sd, ref = 'NC')", fe_and_controls)),
+                     data = es_data, cluster = ~muni)
+      coef_rows(model, "^rel::") %>%
+        transmute(dropped = group, outcome = outcome, cell = cell_name,
+                  rel = as.integer(sub("rel::(-?\\d+):.*", "\\1", term)), est, se, p,
+                  wald_pre_p = wald_pretrend(model, "^rel::-[2-9]")$p, n = nobs(model))
+    }
+    list(estimates = estimates,
+         event_study = bind_rows(lapply(c(inc_cells, "Pooled Inc"), fit_event_study)))
+  }
+
+  # one task per dropped route and outcome, through the shared worker pool
+  grid <- expand.grid(group = groups, outcome = outcomes, stringsAsFactors = FALSE)
+  tasks <- lapply(seq_len(nrow(grid)), function(row) {
+    group <- grid$group[row]; outcome <- grid$outcome[row]
+    function() fit_without(group, outcome)
+  })
+  fits <- par_tasks(tasks, label = "route_drop")
+
+  # change from the full-sample estimate, in units of the full-sample standard error
+  results <- bind_rows(lapply(fits, `[[`, "estimates")) %>%
+    group_by(outcome, cell) %>%
+    mutate(move_in_se = (est - est[dropped == "None"]) / se[dropped == "None"]) %>%
+    ungroup()
+  es_coefs <- bind_rows(lapply(fits, `[[`, "event_study"))
+  # same summary as headline_es_att.csv: mean of years 0 to 5, mean of the leads, joint Wald on the leads
+  es_summary <- es_coefs %>%
+    group_by(dropped, outcome, cell) %>%
+    summarise(att_post = mean(est[rel >= 0 & rel <= 5]), att_pre = mean(est[rel <= -2]),
+              wald_pre_p = first(wald_pre_p), n = first(n), .groups = "drop")
+  print(results %>% filter(outcome == "log_live_and_work") %>%
+          mutate(across(c(est, se, p, move_in_se), ~ round(.x, 3))), n = Inf)
+  print(es_summary %>% filter(outcome == "log_live_and_work") %>%
+          mutate(across(c(att_post, att_pre, wald_pre_p), ~ round(.x, 3))), n = Inf)
+  fwrite(results, file.path(RESULTS_DIR, "route_drop_robustness.csv"))
+  fwrite(es_summary, file.path(RESULTS_DIR, "route_drop_es_att.csv"))
+  fwrite(es_coefs, file.path(RESULTS_DIR, "route_drop_es_coefs.csv"))
+  message("Saved data/results/route_drop_robustness.csv, route_drop_es_att.csv, route_drop_es_coefs.csv")
 })
 
 # Pre-trend battery ----

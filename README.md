@@ -35,8 +35,8 @@ Rscript run_all.R
                               pre-period baselines, flexible dose -> data/results/headline_*, pooled_*,
                               eit_revenue_*, treated_pre_baselines.csv, flex_dose_acr.csv
 2_event_studies.R  [models]   realized-dose event studies, headline and pooled -> headline_es_*, pooled_es_cousub_*
-3_robustness.R     [models]   dCDH, Act 32 split, Act 47 exclusion, pre-trend battery, fake timing
-                              -> dcdh_*, act32_*, act47_*, pretrend_battery.csv, fake_timing_placebo.csv, pooled_*,
+3_robustness.R     [models]   dCDH, Act 32 split, Act 47 exclusion, legal-route exclusion, pre-trend battery, fake timing
+                              -> dcdh_*, act32_*, act47_*, route_drop_*, pretrend_battery.csv, fake_timing_placebo.csv, pooled_*,
                               figures/dcdh_*.png
 1_figures.R        [output]   every paper figure, summary tables -> figures/*.png, tables/summary_*.tex
 2_tables.R         [output]   every paper table, in-text number checks -> tables/*.tex, intext_numbers.csv
@@ -70,6 +70,7 @@ Each model and output script is split into sections switched on by `RUN_*` flags
 | feols event study by cell | `1_figures.R` (`RUN_FEOLS_ES_BYCELL`) | `1_figures.R` |
 | dCDH table and figure | `3_robustness.R` (`RUN_DCDH_POOLED`, `RUN_DCDH_BYCELL`) | `2_tables.R`, `3_robustness.R` |
 | Act 32, Act 47, pre-trend battery, fake timing (headline and pooled) | `3_robustness.R` | `2_tables.R` |
+| Legal-route exclusion table | `3_robustness.R` (`RUN_ROUTE_DROP`), needs the hand-classified `data/raw/pa_legal_routes/treated_town_routes.csv` | `2_tables.R` (`RUN_ROUTE_TABLE`) |
 | Appendix A flexible-dose table | `1_main_models.R` (`RUN_FLEX_DOSE`) | `2_tables.R` (`RUN_INTEXT_NUMBERS`) |
 | Appendix A dose-response figures (`att_linear_*`, `att_flex_*`) | | `1_figures.R` (`RUN_SPLINE_DOSE_RESPONSE`) |
 
