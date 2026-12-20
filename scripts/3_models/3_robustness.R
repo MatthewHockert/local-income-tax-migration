@@ -440,6 +440,38 @@ if (RUN_ROUTE_DROP) local({
     summarise(towns = n(), avg_first_increase = mean(first_increase),
               avg_increase_by_t5 = mean(realized_dose_muni), .groups = "drop") %>%
     fwrite(file.path(RESULTS_DIR, "route_avg_increase.csv"))
+
+  # how long an open-space increase lasts: follow each town's municipal resident rate in
+  # the DCED register to its last year, which runs past the end of the estimation sample
+  open_space_towns <- fread(route_path, colClasses = list(character = "muni")) %>%
+    as_tibble() %>%
+    filter(grepl("^Open space", route)) %>%
+    inner_join(distinct(treated, muni), by = "muni") %>%
+    select(muni, municipality, county, event_year, muni_rate_post)
+  open_space_persistence <- fread(file.path(RAW_DIR, "pa_eit_rate_panel.csv")) %>%
+    as_tibble() %>%
+    # the total row where the register itemizes the rate by law, the single row before that
+    filter(tax_name %in% c("Earned Income - Resident (percent)", "EIT RESIDENT - TOTAL (percent)"),
+           !is.na(muni_eit_rate)) %>%
+    inner_join(open_space_towns, by = c("municipality", "county")) %>%  # by name: the register has no cousub code
+    filter(year >= event_year) %>%
+    group_by(muni, municipality, county, event_year, muni_rate_post, year) %>%
+    summarise(muni_rate = max(muni_eit_rate), .groups = "drop") %>%
+    mutate(below = muni_rate < muni_rate_post - 1e-9) %>%
+    group_by(muni, municipality, county, event_year, muni_rate_post) %>%
+    summarise(last_register_year = max(year),
+              rate_last_year = muni_rate[which.max(year)],
+              first_year_below = if (any(below)) min(year[below]) else NA_integer_,
+              .groups = "drop") %>%
+    # still levied: the last register year's rate is at or above the rate set at the event
+    mutate(still_levied = rate_last_year >= muni_rate_post - 1e-9,
+           years_elevated = if_else(still_levied, NA_real_, as.numeric(first_year_below - event_year)))
+  fwrite(open_space_persistence, file.path(RESULTS_DIR, "route_open_space_persistence.csv"))
+  message(sprintf("[route_drop] open space: %d of %d still levied in %d, the rest lowered after %.1f years on average, earliest in %d",
+                  sum(open_space_persistence$still_levied), nrow(open_space_persistence),
+                  max(open_space_persistence$last_register_year),
+                  mean(open_space_persistence$years_elevated, na.rm = TRUE),
+                  min(open_space_persistence$first_year_below[!open_space_persistence$still_levied])))
   outcomes <- c("share_live_in", "log_live_and_work", "log_in_commuters", "log_total_jobs")
   groups <- c("None", "Open space", "Home rule", "Distress (Act 47, Act 205)",
               "No exception needed", "Occupation-tax swap")
