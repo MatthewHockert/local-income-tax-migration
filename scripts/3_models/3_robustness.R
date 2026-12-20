@@ -428,6 +428,18 @@ if (RUN_ROUTE_DROP) local({
     mutate(dose_sd = coalesce(dose_sd, 0),
            cell_sd = factor(cell_sd, levels = cell_levels),
            direction_muni = to_direction(treat_cell), direction_sd = to_direction(cell_sd))
+
+  # average increase by route, for the routes table in the paper: the first-year change
+  # and the change by t+5 (or by the last sample year if that comes first)
+  fread(route_path, colClasses = list(character = "muni")) %>%
+    as_tibble() %>%
+    transmute(muni, route, first_increase = muni_rate_post - muni_rate_pre) %>%
+    inner_join(distinct(treated, muni), by = "muni") %>%
+    left_join(realized_dose, by = "muni") %>%
+    group_by(route) %>%
+    summarise(towns = n(), avg_first_increase = mean(first_increase),
+              avg_increase_by_t5 = mean(realized_dose_muni), .groups = "drop") %>%
+    fwrite(file.path(RESULTS_DIR, "route_avg_increase.csv"))
   outcomes <- c("share_live_in", "log_live_and_work", "log_in_commuters", "log_total_jobs")
   groups <- c("None", "Open space", "Home rule", "Distress (Act 47, Act 205)",
               "No exception needed", "Occupation-tax swap")
