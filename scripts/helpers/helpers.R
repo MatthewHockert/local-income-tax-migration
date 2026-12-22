@@ -295,6 +295,10 @@ build_headline_env <- function(max_year = 2019, K_stack = 5L) {
   uncertain_munis <- Reduce(union, list(unique(panel[cell_muni == "Uncertain", muni]),
                                         unique(panel[cell_sd   == "Uncertain", muni]),
                                         unique(panel[cell_nr   == "Uncertain", muni])))
+  # record of the sample drops, for the sample-construction table and the map of dropped towns
+  count_sample <- function(data) list(munis = uniqueN(data$muni), muni_years = nrow(data))
+  sample_log <- list(before_drops = count_sample(panel))
+  cells_before_drops <- unique(panel[, .(muni, cell_muni, cell_sd, cell_nr)])
   panel <- filter_check(panel, !panel$muni %in% uncertain_munis,
                         "drop flip-floppers (Uncertain)", unit = "muni")
 
@@ -305,6 +309,10 @@ build_headline_env <- function(max_year = 2019, K_stack = 5L) {
                         panel[cell_nr   %in% dec_cells, muni]))
   panel <- filter_check(panel, !panel$muni %in% dec_munis,
                         "drop decrease munis (Dec cells)", unit = "muni")
+  sample_log$after_rate_history <- count_sample(panel)
+  # which of the three rates put a town in this drop (a town can be flagged on more than one)
+  flagged_on <- function(cell_col) unique(cells_before_drops[get(cell_col) %in% c("Uncertain", dec_cells), muni])
+  sample_log$dropped_rate_history <- list(muni = flagged_on("cell_muni"), sd = flagged_on("cell_sd"), nr = flagged_on("cell_nr"))
 
   # A cell is read off the work rate the year before and the year of the first
   # change. Before 2012 many work rates are filled in from later years, so when
@@ -319,10 +327,15 @@ build_headline_env <- function(max_year = 2019, K_stack = 5L) {
   cell_rests_on_fill <- function(cell_col, cohort_col)
     unique(panel[get(cell_col) %in% inc_cells_all & year == get(cohort_col) &
                    !(work_rate_filled %in% FALSE & lag_work_rate_filled %in% FALSE), muni])
-  filled_munis <- union(cell_rests_on_fill("cell_muni", "c_muni"), cell_rests_on_fill("cell_sd", "c_sd"))
+  filled_by_side <- list(muni = cell_rests_on_fill("cell_muni", "c_muni"), sd = cell_rests_on_fill("cell_sd", "c_sd"))
+  filled_munis <- union(filled_by_side$muni, filled_by_side$sd)
+  # towns flagged for a filled-in work rate, and the cells of those flagged on the municipal side
+  sample_log$flagged_filled <- filled_by_side
+  sample_log$flagged_filled_cells <- unique(panel[muni %in% filled_by_side$muni, .(muni, cell = as.character(cell_muni))])[, .N, by = cell]
   if (VARIANT$drop_filled)
     panel <- filter_check(panel, !panel$muni %in% filled_munis,
                           "drop towns whose cell rests on a filled-in work rate", unit = "muni")
+  sample_log$after_filled <- count_sample(panel)
 
   # balanced variant: only towns whose first increase leaves 5 observed years each side
   if (!is.null(VARIANT$cohorts))
@@ -383,7 +396,7 @@ build_headline_env <- function(max_year = 2019, K_stack = 5L) {
   stk_muni[, dose_sd := sd_eit]
 
   list(panel = panel, stk_muni = stk_muni, ctrls = ctrls,
-       ctrls_str = paste(ctrls, collapse = " + "))
+       ctrls_str = paste(ctrls, collapse = " + "), sample_log = sample_log)
 }
 
 # Pre-increase level ----
@@ -696,4 +709,30 @@ build_pub_table <- function(coefs_dt, diag_dt, outcomes, cells,
     "  \\end{minipage}",
     if (sideways) "\\end{sidewaystable}" else "\\end{table}"
   )
+}
+
+# Cell names for the reader ----
+# Code and results files keep the short cell labels. Tables and figures print these names.
+CELL_NAMES <- c("Inc-bind" = "Already binding", "Inc-becomes" = "Becomes binding", "Inc-nobind" = "Non-binding")
+cell_name <- function(cells) {
+  cells <- as.character(cells)
+  unname(ifelse(cells %in% names(CELL_NAMES), CELL_NAMES[cells], cells))
+}
+
+# Rewrites the short labels in every table file. In the table body the name is
+# capitalised. In a caption or the notes it is lower case unless it starts a sentence.
+name_cells_in_tables <- function(table_dir = TABLE_DIR) {
+  for (path in list.files(table_dir, pattern = "\\.tex$", full.names = TRUE)) {
+    lines <- readLines(path, warn = FALSE)
+    if (!any(grepl("Inc-bind|Inc-becomes|Inc-nobind", lines))) next
+    in_sentence <- grepl("\\caption{", lines, fixed = TRUE) | grepl("\\textit{Notes:}", lines, fixed = TRUE)
+    for (short in names(CELL_NAMES)) {
+      full <- CELL_NAMES[[short]]
+      lines[!in_sentence] <- gsub(short, full, lines[!in_sentence], fixed = TRUE)
+      sentence_start <- paste0("(\\\\caption\\{|Notes:\\} |\\. )", short)
+      lines[in_sentence] <- gsub(sentence_start, paste0("\\1", full), lines[in_sentence])
+      lines[in_sentence] <- gsub(short, tolower(full), lines[in_sentence], fixed = TRUE)
+    }
+    writeLines(lines, path)
+  }
 }

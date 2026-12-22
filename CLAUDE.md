@@ -40,5 +40,6 @@ Run with `Rscript run_pipeline.R all` (5-core cap via `scripts/helpers/rpar.R`).
 - R: tidyverse, with data.table only for the large merges and the panel and stack builds. Comments: `# Section ----` headings plus a line or two, and one-line notes where a decision is made.
 - Python: `~/packaging-test/pkg-test/bin/python`.
 - New specs go into the existing script as a flagged section. Sections not in the paper are `PARKED` (flag FALSE), not deleted.
+- Cell names: code and `data/results/` keep the short labels (Inc-bind, Inc-becomes, Inc-nobind). The paper, tables and figures print already binding, becomes binding and non-binding, through `CELL_NAMES` in `scripts/helpers/helpers.R`.
 - Paper prose: no semicolons, no em dashes, no bold or italics for emphasis. Simple edits, no rewrites, never delete the author's comments.
 - Check any number against `data/results/` before it goes into the paper.

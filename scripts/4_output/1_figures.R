@@ -100,14 +100,30 @@ if (RUN_SUMMARY_STATS) local({
   # town-years missing a control. Each row has its own N.
   ctrls <- env$ctrls
   estimation <- env$panel %>% filter(if_all(all_of(ctrls), ~ !is.na(.x)))
-  raw_munis <- rename(work_panel, muni = work_city)
+  # sample after each drop, counted where the drop happens (build_headline_env)
+  drops <- env$sample_log
   sample_steps <- tibble(
-    step = c("Raw cousub panel, 2002--2019",
-             "Less flip-floppers and decrease munis",
-             "Less muni-years missing a fiscal control"),
-    munis      = c(n_distinct(raw_munis$muni), n_distinct(env$panel$muni), n_distinct(estimation$muni)),
-    muni_years = c(nrow(raw_munis), nrow(env$panel), nrow(estimation)))
+    step = c("Raw municipality panel, 2002--2019",
+             "Minus rate histories that reverse or begin with a decrease",
+             "Minus cells that rest on a filled-in nonresident rate",
+             "Minus muni-years missing a fiscal control"),
+    munis      = c(drops$before_drops$munis, drops$after_rate_history$munis, drops$after_filled$munis, n_distinct(estimation$muni)),
+    muni_years = c(drops$before_drops$muni_years, drops$after_rate_history$muni_years, drops$after_filled$muni_years, nrow(estimation)))
   fwrite(sample_steps, file.path(RESULTS_DIR, "sample_construction.csv"))
+  # how many towns each rate flags in the first two drops (a town can be flagged by more than one rate)
+  history <- drops$dropped_rate_history
+  filled <- drops$flagged_filled
+  filled_cells <- drops$flagged_filled_cells
+  tibble(
+    drop = c(rep("Rate history reverses or begins with a decrease", 5),
+             rep("Cell rests on a filled-in nonresident rate", 3 + nrow(filled_cells))),
+    flagged_by = c("Municipal resident rate", "School district rate", "Nonresident rate", "Nonresident rate only", "Any of the three",
+                   "Municipal side", "School district side", "Either side", paste("Municipal side,", filled_cells$cell)),
+    munis = c(length(history$muni), length(history$sd), length(history$nr),
+              length(setdiff(history$nr, union(history$muni, history$sd))),
+              length(Reduce(union, history)),
+              length(filled$muni), length(filled$sd), length(union(filled$muni, filled$sd)), filled_cells$N)) %>%
+    fwrite(file.path(RESULTS_DIR, "sample_drop_reasons.csv"))
 
   # home rates first, then the work-side rate they're compared with; shares in percent
   muni_rows <- list(
@@ -130,6 +146,12 @@ if (RUN_SUMMARY_STATS) local({
     summary_row("Debt service, share of expenditure",       100 * estimation$share_debt_svc),
     summary_row("Intergovernmental, share of revenue",      100 * estimation$share_intergov)
   )
+  # a town can book a credit against a spending line, so a share can be negative; say so and give the minimum without it
+  negative_streets <- sum(estimation$share_streets < 0)
+  streets_note <- if (negative_streets > 0) sprintf(
+    "The streets share is negative in %d muni-year%s, where the municipality reported negative streets spending. Without %s the minimum is %.2f.",
+    negative_streets, ifelse(negative_streets == 1, "", "s"), ifelse(negative_streets == 1, "it", "them"),
+    100 * min(estimation$share_streets[estimation$share_streets >= 0]))
   write_summary_table(muni_rows,
     "Estimation-sample summary statistics, muni-year (2002--2019)",
     "tab:summary_muni", "summary_muni.tex",
@@ -139,7 +161,8 @@ if (RUN_SUMMARY_STATS) local({
                       format(n_distinct(estimation$muni), big.mark = ","),
                       format(sample_steps$muni_years[1], big.mark = ",")),
               "Rates in percentage points. Effective property rates are millage times the county",
-              "common-level ratio, after the repair in Section~\\ref{subsec:sources}."))
+              "common-level ratio, after the repair in Section~\\ref{subsec:sources}.",
+              streets_note))
 
   # means by town type (city, borough, township); each Census town has exactly one type
   muni_types <- rate_panel %>%
@@ -255,6 +278,7 @@ if (RUN_SUMMARY_STATS) local({
             "    \\footnotesize \\textit{Notes:} Estimation sample, as in Table~\\ref{tab:summary_muni}. Municipalities are classified on their first resident-rate change. Mean dose averages the cumulative rate change over every muni-year in the cell, including pre-event years where it is zero. Mean dose at $+5$ is the eventual cumulative increase, five years after the event, and is the figure used to convert coefficients into effects in Section~\\ref{sec:results}.",
             "  \\end{minipage}", "\\end{table}")
   writeLines(body, file.path(TABLE_DIR, "cell_counts_summary.tex"))
+  name_cells_in_tables()  # the cell-count table prints the reader-facing cell names
   fwrite(cell_table, file.path(RESULTS_DIR, "cell_counts_summary.csv"))
 
   # 5. figure: how the resident, nonresident and home-stack rates are distributed
@@ -344,8 +368,34 @@ if (RUN_SUMMARY_STATS) local({
            path_plot(rate_paths(top_by_count), "Top 20 by number of rate-change events"),
          width = 16, height = 9, dpi = 180)
 
-  # 9. figure: map of which towns raised, cut, or both
+  # 9. figure: map of the estimation sample. Treated and control are the municipal-side
+  # cells, so a town with only a school-district increase shows as a control. Every other
+  # town was dropped by a sample restriction or never entered the panel.
   cousubs <- st_as_sf(readRDS(file.path(DERIVED_DIR, "pa_cousub.rds")))
+  sample_towns <- estimation %>%
+    distinct(muni, cell_muni) %>%
+    transmute(muni, sample_group = if_else(as.character(cell_muni) == "NC", "No rate change", "Raised the resident rate"))
+  map_data <- cousubs %>%
+    filter(as.numeric(ALAND) > 0) %>%  # leaves out the Lake Erie water area, which is not a town
+    left_join(sample_towns, by = c("COUSUBFP" = "muni")) %>%
+    mutate(sample_group = factor(coalesce(sample_group, "Dropped from the sample"),
+                                 levels = c("Raised the resident rate", "No rate change", "Dropped from the sample")))
+  message("[map] ", paste(names(table(map_data$sample_group)), table(map_data$sample_group), collapse = " | "))
+  state_outline <- st_union(map_data)
+  map_plot <- ggplot(map_data) +
+    geom_sf(aes(fill = sample_group), color = "black", linewidth = 0.08) +
+    geom_sf(data = state_outline, fill = NA, color = "black", linewidth = 0.5) +
+    scale_fill_manual(values = c("Raised the resident rate" = PAPER_RED, "No rate change" = "grey92",
+                                 "Dropped from the sample" = "grey40"),
+                      name = NULL, drop = FALSE) +
+    coord_sf() +
+    labs(title = NULL) +
+    theme_paper() +
+    theme(axis.text = element_blank(), axis.ticks = element_blank(), axis.title = element_blank(),
+          panel.grid = element_blank(), panel.border = element_blank(), legend.position = "bottom")
+  ggsave(file.path(OUT_DIR, "pa_map.png"), map_plot, width = 11, height = 7, dpi = 220)
+
+  # 9b. figure (appendix): map of which towns raised, cut, or both, before the sample drops
   change_types <- rate_panel[year >= 2002 & year <= 2019 & !is.na(rate_change),
                              .(n_inc = sum(rate_change >  1e-6), n_dec = sum(rate_change < -1e-6)),
                              by = .(cousub_fips, municipality)]
@@ -355,15 +405,15 @@ if (RUN_SUMMARY_STATS) local({
                                       default = "No change")]
   mean_jobs <- work_panel[, .(total_jobs = mean(total_jobs, na.rm = TRUE)),
                           by = .(muni = as.character(work_city))]
-  map_data <- cousubs %>%
+  changes_map_data <- cousubs %>%
     left_join(change_types, by = c("COUSUBFP" = "cousub_fips")) %>%
     left_join(mean_jobs, by = c("COUSUBFP" = "muni")) %>%
     mutate(change_type = ifelse(is.na(change_type), "No change", change_type))
-  state_outline <- st_union(map_data)
-  map_data$change_type <- factor(map_data$change_type, levels = c("Increased", "Decreased", "Both", "No change"))
-  map_plot <- ggplot(map_data) +
+  changes_outline <- st_union(changes_map_data)
+  changes_map_data$change_type <- factor(changes_map_data$change_type, levels = c("Increased", "Decreased", "Both", "No change"))
+  changes_map_plot <- ggplot(changes_map_data) +
     geom_sf(aes(fill = change_type), color = "black", linewidth = 0.08) +
-    geom_sf(data = state_outline, fill = NA, color = "black", linewidth = 0.5) +
+    geom_sf(data = changes_outline, fill = NA, color = "black", linewidth = 0.5) +
     scale_fill_manual(values = c("Increased" = PAPER_RED, "Decreased" = PAPER_BLUE,
                                  "Both" = "#7B2CBF", "No change" = "grey92"),
                       breaks = c("Increased", "Decreased", "Both", "No change"),
@@ -373,7 +423,7 @@ if (RUN_SUMMARY_STATS) local({
     theme_paper() +
     theme(axis.text = element_blank(), axis.ticks = element_blank(), axis.title = element_blank(),
           panel.grid = element_blank(), panel.border = element_blank(), legend.position = "bottom")
-  ggsave(file.path(OUT_DIR, "pa_map.png"), map_plot, width = 11, height = 7, dpi = 220)
+  ggsave(file.path(OUT_DIR, "pa_map_rate_changes.png"), changes_map_plot, width = 11, height = 7, dpi = 220)
 
   # 10. figure: average home rate vs work rate each year, for towns that actually
   # report a work rate (collapsed the same way as build_headline_env())
@@ -777,12 +827,12 @@ if (RUN_SPLINE_DOSE_RESPONSE) local({
                "Inc-bind"        = fit_group("Inc-bind"),
                "Inc-becomes"     = fit_group("Inc-becomes"))
   file_tags <- c("Pooled Increase" = "pooled", "Inc-bind" = "incbind", "Inc-becomes" = "incbecomes")
-  spline_titles <- c("Pooled Increase" = "POOLED Increase", "Inc-bind" = "Inc-bind cell", "Inc-becomes" = "Inc-becomes cell")
+  spline_titles <- c("Pooled Increase" = "POOLED Increase", "Inc-bind" = "Already binding cell", "Inc-becomes" = "Becomes binding cell")
   for (group_name in names(fits)) {
     tag <- file_tags[[group_name]]
-    plot_linear(fits[[group_name]], paste("Dose-response, linear specification —", group_name),
+    plot_linear(fits[[group_name]], paste("Dose-response, linear specification —", cell_name(group_name)),
                 sprintf("att_linear_%s.png", tag))
-    plot_flex(fits[[group_name]], paste("Flexible dose-response —", group_name), sprintf("att_flex_%s.png", tag))
+    plot_flex(fits[[group_name]], paste("Flexible dose-response —", cell_name(group_name)), sprintf("att_flex_%s.png", tag))
     plot_spline(fits[[group_name]], paste("Muni dose-response (spline) —", spline_titles[[group_name]]),
                 sprintf("acr_acrt_att_spline_%s.png", tag))
   }
@@ -869,8 +919,8 @@ if (RUN_FEOLS_ES_BYCELL) local({
 
   outcome_labels <- c(log_live_and_work = "Log(work in own muni)", log_in_commuters = "Log(in-commuters)",
                       log_total_jobs = "Log(total jobs)", share_live_in = "Share live in muni")
-  group_labels <- c(pooled = "Pooled Increase", incbind = "Inc-bind", incbecomes = "Inc-becomes")
-  group_colors <- c("Pooled Increase" = "#4d4d4d", "Inc-bind" = "#b2182b", "Inc-becomes" = "#2166ac")
+  group_labels <- c(pooled = "Pooled Increase", incbind = cell_name("Inc-bind"), incbecomes = cell_name("Inc-becomes"))
+  group_colors <- setNames(c("#4d4d4d", "#b2182b", "#2166ac"), group_labels)
   plot_data <- mutate(event_study, outcome_label = outcome_labels[outcome],
                       group_label = factor(group_labels[group], levels = group_labels))
   plot <- ggplot(plot_data, aes(rel, est, color = group_label, fill = group_label)) +
@@ -897,8 +947,8 @@ if (RUN_ROUTE_ES_FIGS) local({
   if (!file.exists(coefs_path)) { message("route figures skipped: run 3_robustness.R with SECTIONS=route_drop first"); return(invisible()) }
   outcome_labels <- c(log_live_and_work = "Log(work in own muni)", log_in_commuters = "Log(in-commuters)",
                       log_total_jobs = "Log(total jobs)", share_live_in = "Share live in muni")
-  group_labels <- c("Pooled Inc" = "Pooled Increase", "Inc-bind" = "Inc-bind", "Inc-becomes" = "Inc-becomes")
-  group_colors <- c("Pooled Increase" = "#4d4d4d", "Inc-bind" = "#b2182b", "Inc-becomes" = "#2166ac")
+  group_labels <- c("Pooled Inc" = "Pooled Increase", "Inc-bind" = cell_name("Inc-bind"), "Inc-becomes" = cell_name("Inc-becomes"))
+  group_colors <- setNames(c("#4d4d4d", "#b2182b", "#2166ac"), group_labels)
   route_files <- c("Open space" = "open_space", "Home rule" = "home_rule",
                    "Distress (Act 47, Act 205)" = "distress", "No exception needed" = "no_exception",
                    "Occupation-tax swap" = "occupation_swap")

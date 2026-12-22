@@ -237,7 +237,7 @@ if (RUN_PAPER_TABLES) local({
       ctrl_labels = muni_ctrl_labels, outcomes = muni_outcomes, cells = cells_main,
       caption  = "Inc-bind effect excluding Hazleton, the one Act 47 designated municipality",
       label_id = "tab:act47_full_results", out_name = "act47_full_results.tex",
-      notes = c(muni_notes, "Leave-one-out on the Inc-bind cell, dropping Hazleton. Identical specification and dose source to the headline table, so the cells other than Inc-bind reproduce it."),
+      notes = c(muni_notes, "Leave-one-out on the Inc-bind cell, dropping Hazleton. Identical specification and dose source to the headline table, so the other cells reproduce it."),
       diag_dt_override = unique(fread(act47_path)[, .(outcome, n, r2, wr2, dep_mean)]))
   }
 
@@ -261,7 +261,7 @@ if (RUN_PAPER_TABLES) local({
           select(outcome, term, est, se, p),
         control_labels = muni_ctrl_labels,
         notes = c(muni_notes,
-                  if (period_name == "pre") "Inc-nobind is absent pre-2012: 11 municipalities are in the cell, but their dose term is collinear with the stack fixed effects on the thin pre-enforcement subsample and is dropped by the estimator.")),
+                  if (period_name == "pre") "The Inc-nobind cell is absent pre-2012: 11 municipalities are in the cell, but their dose term is collinear with the stack fixed effects on the thin pre-enforcement subsample and is dropped by the estimator.")),
         file.path(TABLE_DIR, sprintf("act32_full_%s.tex", period_name)))
     }
   }
@@ -445,7 +445,7 @@ if (RUN_PAPER_TABLES) local({
     row_col = "cell", row_label = "Cell", row_levels = cells_main, outcomes = muni_outcomes,
     caption  = "Realized-dose event study by binding-state cell --- municipality level.",
     label_id = "tab:es_realized_cousub", out_name = "es_realized_cousub.tex",
-    extra_notes = "Per-cell decomposition of the muni-level realized-dose ES; each cell is run as a separate regression on \\{NC, cell\\}. Inc-bind is the load-bearing cell, with clean pre-trends on the three count outcomes.")
+    extra_notes = "Per-cell decomposition of the muni-level realized-dose ES; each cell is run as a separate regression on \\{NC, cell\\}. The Inc-bind cell is the load-bearing one, with clean pre-trends on the three count outcomes.")
 
   # The headline table again, appendix version
   write_merged_full_spec_table(
@@ -759,7 +759,7 @@ if (RUN_FLEX_DOSE_TABLE) local({
            "The quadratic and spline rows enter the dose as the cumulative change rather than the rate level, which is the same as the headline for a linear term but not for a nonlinear one. ",
            "Sample, controls, school-district co-treatment, fixed effects and clustering are the headline's, ",
            sprintf("$N = %s$. ", formatC(unique(acr_table$n)[1], format = "d", big.mark = ",")),
-           "Inc-nobind's 14 treated municipalities cannot identify a spline. ",
+           "The Inc-nobind cell's 14 treated municipalities cannot identify a spline. ",
            "SE in parens. $^{*}p<0.10$, $^{**}p<0.05$, $^{***}p<0.01$."),
     "  \\end{minipage}", "\\end{table}"), file.path(TABLE_DIR, "flex_dose_acr.tex"))
   message("Saved flex_dose_acr.tex")
@@ -1149,5 +1149,8 @@ if (RUN_ROUTE_TABLE) local({
              file.path(TABLE_DIR, "route_town_list.tex"))
   message("Saved tables/route_town_list.tex")
 })
+
+# print the reader-facing cell names in every table
+name_cells_in_tables()
 
 if (requireNamespace("beepr", quietly = TRUE)) beepr::beep()

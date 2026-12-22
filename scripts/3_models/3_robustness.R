@@ -193,8 +193,8 @@ if (RUN_DCDH_BYCELL) local({
   estimates <- bind_rows(estimates)
   fwrite(estimates, file.path(RESULTS_DIR, "dcdh_bycell.csv"))
 
-  group_labels <- c(pooled = "Pooled Increase", incbind = "Inc-bind", incbecomes = "Inc-becomes")
-  group_colors <- c("Pooled Increase" = "#4d4d4d", "Inc-bind" = "#b2182b", "Inc-becomes" = "#2166ac")
+  group_labels <- c(pooled = "Pooled Increase", incbind = cell_name("Inc-bind"), incbecomes = cell_name("Inc-becomes"))
+  group_colors <- setNames(c("#4d4d4d", "#b2182b", "#2166ac"), group_labels)
   plot_data <- mutate(estimates, outcome_label = dcdh_labels[outcome],
                       group_label = factor(group_labels[group], levels = group_labels))
   plot <- ggplot(plot_data, aes(rel, est, color = group_label, fill = group_label)) +
@@ -705,9 +705,9 @@ if (RUN_DOSE_PERMUTATION) local({
     geom_vline(data = vl, aes(xintercept = beta_true),
                color = "#C5283D", linewidth = 0.7) +
     facet_wrap(~ cell, ncol = 3, scales = "free",
-               labeller = as_labeller(c(incbind = "Inc-bind",
-                                        incbecomes = "Inc-becomes",
-                                        incnobind = "Inc-nobind"))) +
+               labeller = as_labeller(c(incbind = cell_name("Inc-bind"),
+                                        incbecomes = cell_name("Inc-becomes"),
+                                        incnobind = cell_name("Inc-nobind")))) +
     labs(title = "Dose-permutation randomization inference (log live-and-work)",
          subtitle = sprintf("%d permutations of dose magnitudes across treated munis; red line = true estimate", nrow(pd)),
          x = "permuted coefficient", y = "count") +
