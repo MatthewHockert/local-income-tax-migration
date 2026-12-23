@@ -22,7 +22,6 @@ Run with `Rscript run_pipeline.R all` (5-core cap via `scripts/helpers/rpar.R`).
 ## Open issues (not yet fixed)
 
 - On the filled-rate sample without slopes the Inc-nobind placebo was significant (-0.232, 0.087); on M it is null (-0.098, p 0.35) but rests on 6 towns. Splitting live-and-work by LODES industry puts it on goods-producing job loss. Services alone gives Inc-bind -0.341 with a null placebo. Mechanism (residents moving vs. local jobs) is unresolved.
-- The paper says Sun and Abraham (lines ~652 and ~931), but `sunab()` is not run anywhere.
 - Erie's rate above the cap is an Act 205 pension surcharge, not an EIT increase. 16 Act 47 municipalities (Pittsburgh, Altoona, Johnstown, ...) are not in the estimation panel at all, so the Act 47 exclusion removes fewer cities than its list suggests.
 - `1_build_panels.R` rewrites `data/raw/pa_eit_rate_panel.csv`, so raw is not strictly download-only.
 - Specifications that differ from the headline (found in the 2026-10 code pass, not yet changed):

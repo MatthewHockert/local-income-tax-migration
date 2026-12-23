@@ -18,6 +18,8 @@ setFixest_etable(signif.code = c("***" = 0.01, "**" = 0.05, "*" = 0.1))
 # Flags ----
 RUN_HEADLINE <- TRUE && run_section("headline")  # headline binding decomposition (8 outcomes) + validation gate
 RUN_NOPROP   <- FALSE  # PARKED 2026-10-29, not in the paper: headline re-run WITHOUT the property effective-rate controls
+RUN_DROP_CONTROLS <- "drop_controls" %in% SECTIONS  # test, not in the paper: headline re-run without the budget shares, without the property rates, and without both. Runs only when asked for by name.
+RUN_POISSON <- "poisson" %in% SECTIONS  # test, not in the paper: headline re-run as a Poisson model on the counts, which keeps the zero muni-years. Runs only when asked for by name.
 RUN_POOLED   <- TRUE && run_section("pooled")  # pooled Inc/Dec per-pp + binary benchmark (cousub)
 RUN_REVENUE  <- TRUE && run_section("revenue")  # log EIT revenue decomposition + ES + Laffer offset + splits
 RUN_LEVELS_COMPARE <- FALSE  # PARKED 2026-10-29, not in the paper: headline + pooled re-run with the treatment in LEVELS
@@ -205,6 +207,112 @@ if (RUN_NOPROP) local({
                pct_shift,
                n_with     = n_with_property,
                n_free     = n_no_property_free)])
+})
+
+# Headline without each group of controls ----
+# Does the headline depend on the controls? Each group is dropped in turn: the
+# four budget shares, the three property rates, and all seven. For each, the
+# model is fit on the main model's rows and again on every row the remaining
+# controls allow.
+# Outputs -> data/results/headline_drop_controls_compare.csv
+if (RUN_DROP_CONTROLS) local({
+
+  outcomes <- c("log_live_and_work", "log_in_commuters", "log_out_commuters",
+                "log_total_jobs", "log_total_residents",
+                "share_live_in", "share_work_outside", "share_nonres")
+  share_ctrls <- c("share_police", "share_streets", "share_debt_svc", "share_intergov")
+  dropped_groups <- list(shares = share_ctrls, property = setdiff(ctrls, share_ctrls), all = ctrls)
+
+  # model_ctrls go in the regression; sample_ctrls decide which rows are kept
+  fit <- function(outcome, model_ctrls, sample_ctrls) {
+    model_data <- stk_muni %>%
+      select(any_of(c("muni", "year", "treat_cell", "dose_stack", "cell_sd", "dose_sd",
+                      "stack_muni", "stack_year", FE_VARS, outcome, sample_ctrls))) %>%
+      mutate(dose_sd = coalesce(dose_sd, 0)) %>%   # no school-district change is a dose of 0
+      filter(complete.cases(.))
+    formula <- as.formula(paste0(outcome,
+         " ~ i(treat_cell, dose_stack, ref='NC') ",
+         "+ i(cell_sd, dose_sd, ref='NC')",
+         if (length(model_ctrls) > 0) paste0(" + ", paste(model_ctrls, collapse = " + ")),
+         " | ", FE_STACK))
+    feols(formula, data = model_data, cluster = ~muni)
+  }
+  cell_rows <- function(model, dropped, rows, outcome) {
+    as_tibble(model$coeftable, rownames = "term") %>%
+      filter(grepl("^treat_cell::", term)) %>%
+      transmute(outcome = outcome, cell = sub("treat_cell::(.*):dose_stack", "\\1", term),
+                dropped = dropped, rows = rows,
+                est = Estimate, se = `Std. Error`, p = `Pr(>|t|)`, n = nobs(model),
+                r2 = fitstat(model, "r2", simplify = TRUE), within_r2 = fitstat(model, "wr2", simplify = TRUE))
+  }
+
+  compare <- bind_rows(lapply(outcomes, function(outcome) bind_rows(
+    cell_rows(fit(outcome, ctrls, ctrls), "none", "main", outcome),
+    bind_rows(lapply(names(dropped_groups), function(group) {
+      kept <- setdiff(ctrls, dropped_groups[[group]])
+      bind_rows(cell_rows(fit(outcome, kept, ctrls), group, "main", outcome),
+                cell_rows(fit(outcome, kept, kept),  group, "all",  outcome))
+    })))))
+  fwrite(compare, file.path(RESULTS_DIR, "headline_drop_controls_compare.csv"))
+
+  compare %>%
+    filter(outcome %in% c("log_live_and_work", "log_in_commuters", "log_total_jobs", "share_live_in")) %>%
+    mutate(shown = sprintf("%.3f (%.3f)", est, se), spec = paste0("drop_", dropped, "_rows_", rows)) %>%
+    select(outcome, cell, spec, shown) %>%
+    tidyr::pivot_wider(names_from = spec, values_from = shown) %>%
+    as.data.frame() %>% print()
+  print(distinct(compare, outcome, dropped, rows, n, r2, within_r2) %>%
+          mutate(across(c(r2, within_r2), ~ round(.x, 5))) %>% as.data.frame())
+})
+
+# Headline as a Poisson model ----
+# The log outcomes drop muni-years where the count is zero. Poisson on the count
+# keeps them and its coefficients still read as log points. Three fits per
+# outcome: the main log model, Poisson on the log model's rows (changes the
+# estimator only), and Poisson with the zero rows back (changes the sample too).
+# Outputs -> data/results/headline_poisson_compare.csv
+if (RUN_POISSON) local({
+
+  count_outcomes <- c(live_and_work = "log_live_and_work", in_commuters = "log_in_commuters",
+                      total_jobs = "log_total_jobs")
+  stopifnot(all(names(count_outcomes) %in% names(stk_muni)))
+
+  rhs <- paste0(" ~ i(treat_cell, dose_stack, ref='NC') + i(cell_sd, dose_sd, ref='NC') + ",
+                paste(ctrls, collapse = " + "), " | ", FE_STACK)
+  cell_rows <- function(model, spec, outcome) {
+    as_tibble(model$coeftable, rownames = "term") %>%
+      filter(grepl("^treat_cell::", term)) %>%
+      transmute(outcome = outcome, cell = sub("treat_cell::(.*):dose_stack", "\\1", term), spec = spec,
+                est = Estimate, se = `Std. Error`, p = .[[ncol(.)]], n = nobs(model))
+  }
+
+  compare <- bind_rows(lapply(names(count_outcomes), function(count) {
+    log_outcome <- count_outcomes[[count]]
+    model_data <- stk_muni %>%
+      select(any_of(c("muni", "year", "treat_cell", "dose_stack", "cell_sd", "dose_sd",
+                      "stack_muni", "stack_year", FE_VARS, count, log_outcome, ctrls))) %>%
+      mutate(dose_sd = coalesce(dose_sd, 0))   # no school-district change is a dose of 0
+    # rows complete on everything but the log, so the zero-count rows are still here
+    with_zeros <- model_data %>% filter(complete.cases(select(., -all_of(log_outcome))))
+    positive <- with_zeros %>% filter(!is.na(.data[[log_outcome]]))
+    message(sprintf("[poisson] %s: %d rows with a positive count, %d more with a zero",
+                    count, nrow(positive), nrow(with_zeros) - nrow(positive)))
+    bind_rows(
+      cell_rows(feols(as.formula(paste0(log_outcome, rhs)), data = positive, cluster = ~muni),
+                "log_ols", count),
+      cell_rows(fepois(as.formula(paste0(count, rhs)), data = positive, cluster = ~muni),
+                "poisson_positive_rows", count),
+      cell_rows(fepois(as.formula(paste0(count, rhs)), data = with_zeros, cluster = ~muni),
+                "poisson_with_zeros", count))
+  }))
+  fwrite(compare, file.path(RESULTS_DIR, "headline_poisson_compare.csv"))
+
+  compare %>%
+    mutate(shown = sprintf("%.3f (%.3f)", est, se)) %>%
+    select(outcome, cell, spec, shown) %>%
+    tidyr::pivot_wider(names_from = spec, values_from = shown) %>%
+    as.data.frame() %>% print()
+  print(distinct(compare, outcome, spec, n) %>% tidyr::pivot_wider(names_from = spec, values_from = n) %>% as.data.frame())
 })
 
 # Pooled Inc/Dec benchmark ----
@@ -745,6 +853,8 @@ if (RUN_FLEX_DOSE) local({
           acr_linear = fit_linear[1], se_linear = fit_linear[2], p_linear = fit_linear[3],
           acr_quad   = fit_quad[1],   se_quad   = fit_quad[2],   p_quad   = fit_quad[3],
           acr_spline = fit_spline[1], se_spline = fit_spline[2], p_spline = fit_spline[3],
+          # p-value on the squared term: does the marginal effect change with the dose?
+          p_dose2 = quad_model$coeftable[sprintf("%s::%s:dose2", cell_var, group), "Pr(>|t|)"],
           n = nobs(linear_model), n_treated = length(doses), mean_dose = mean(doses))
       }
     }

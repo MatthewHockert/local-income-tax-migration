@@ -17,6 +17,7 @@ setFixest_etable(signif.code = c("***" = 0.01, "**" = 0.05, "*" = 0.1))
 # Flags ----
 RUN_HEADLINE_ES <- TRUE && run_section("headline_es")
 RUN_POOLED_ES   <- TRUE && run_section("pooled_es")
+RUN_DROP_CONTROLS_ES <- "drop_controls" %in% SECTIONS  # test, not in the paper: cell event studies without the budget shares, without the property rates, and without both. Runs only when asked for by name.
 
 # Shared setup ----
 env <- build_headline_env()
@@ -32,7 +33,7 @@ cell_levels <- c("NC", "Inc-bind", "Inc-becomes", "Inc-nobind",
 # Each town is tagged with the total increase it eventually got (its realized
 # dose). If towns headed for bigger increases were already drifting before the
 # change, the pre-change years will show it.
-if (RUN_HEADLINE_ES || RUN_POOLED_ES) {
+if (RUN_HEADLINE_ES || RUN_POOLED_ES || RUN_DROP_CONTROLS_ES) {
   es_panel <- add_realized_dose(copy(panel), K = K_stack)
 
   build_es_stack <- function(data, K = K_stack) {
@@ -128,6 +129,49 @@ if (RUN_HEADLINE_ES) local({
   fwrite(bind_rows(coef_rows), file.path(RESULTS_DIR, "headline_es_coefs.csv"))
   fwrite(es_summary, file.path(RESULTS_DIR, "headline_es_att.csv"))
   print(es_summary)
+})
+
+# Cell event studies without each group of controls ----
+# Do the pre-trends depend on the controls? Each cell's event study is fit on
+# the same rows with the full control set, without the four budget shares,
+# without the three property rates, and with no controls.
+# Outputs -> data/results/headline_es_drop_controls_compare.csv
+if (RUN_DROP_CONTROLS_ES) local({
+  outcomes <- c("log_live_and_work", "log_in_commuters", "log_total_jobs", "share_live_in")
+  share_ctrls <- c("share_police", "share_streets", "share_debt_svc", "share_intergov")
+  kept_ctrls <- list(none = ctrls, shares = setdiff(ctrls, share_ctrls), property = share_ctrls, all = character(0))
+
+  rows <- list()
+  for (outcome in outcomes) {
+    for (cell_name in c("Inc-bind", "Inc-becomes", "Inc-nobind")) {
+      # rows are chosen on the full control set, so every fit uses the same ones
+      model_data <- es_stack %>%
+        filter(treat_cell_muni %in% c("NC", cell_name)) %>%
+        select(all_of(c("muni", "year", "stack_muni", "stack_year", FE_VARS, "treat_cell_muni",
+                        "realized_dose_muni", "dose_stack", "rel",
+                        "cell_sd", "dose_sd", outcome, ctrls))) %>%
+        filter(complete.cases(.))
+      for (dropped in names(kept_ctrls)) {
+        kept <- kept_ctrls[[dropped]]
+        formula <- as.formula(paste0(outcome, " ~ i(rel, realized_dose_muni, ref = -1) ",
+                                     "+ i(cell_sd, dose_sd, ref = 'NC')",
+                                     if (length(kept) > 0) paste0(" + ", paste(kept, collapse = " + ")),
+                                     " | ", FE_STACK))
+        model <- feols(formula, data = model_data, cluster = ~muni)
+        coefs <- event_coefs(model)
+        wald <- wald_pretrend(model, "^rel::-[2-9]")
+        rows[[length(rows) + 1L]] <- tibble(
+          outcome = outcome, cell = cell_name, dropped = dropped,
+          att_pre = mean(coefs$est[coefs$rel <= -2]), att_post = mean(coefs$est[coefs$rel >= 0 & coefs$rel <= 5]),
+          largest_lead = max(abs(coefs$est[coefs$rel <= -2])),
+          wald_pre_p = wald$p, n = nobs(model),
+          r2 = fitstat(model, "r2", simplify = TRUE), within_r2 = fitstat(model, "wr2", simplify = TRUE))
+      }
+    }
+  }
+  compare <- bind_rows(rows)
+  fwrite(compare, file.path(RESULTS_DIR, "headline_es_drop_controls_compare.csv"))
+  print(as.data.frame(mutate(compare, across(where(is.double), ~ round(.x, 4)))))
 })
 
 # Pooled realized-dose ES ----
