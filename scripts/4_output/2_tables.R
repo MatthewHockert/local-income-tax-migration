@@ -315,7 +315,7 @@ if (RUN_PAPER_TABLES) local({
   write_act32_table(file.path(RESULTS_DIR, "act32_split_cousub.csv"),
                     file.path(RESULTS_DIR, "act32_split_cousub_diag.csv"),
                     muni_outcomes, cells_main,
-                    "Pre-/post-Act-32 split --- municipality level",
+                    "Act 32 split, pre- and post-enforcement cohorts",
                     "tab:act32_cousub", "act32_cousub.tex")
 
   # Pooled tables: one coefficient per rate setter for all increases together
