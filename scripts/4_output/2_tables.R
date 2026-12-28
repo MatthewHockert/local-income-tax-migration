@@ -20,6 +20,7 @@ RUN_FLEX_DOSE_TABLE <- TRUE   # Appendix A flexible-dose ACR table
 RUN_POOLED_ROBUSTNESS_TABLES <- TRUE  # pooled versions of the Section 6 checks
 RUN_VARIANT_TABLE  <- TRUE    # main model next to the R1-R3 sample and slope variants
 RUN_ROUTE_TABLE    <- TRUE    # live-and-work estimates with each legal route's towns dropped
+RUN_TOWN_COHORT_TABLES <- TRUE  # leave-one-town-out and cohort tables, skipped if their results are not there
 RUN_WORKBOOK       <- FALSE  # PARKED 2026-10-29, not in the paper: all result CSVs -> results/all_results.xlsx
 
 # Paper tables ----
@@ -540,7 +541,7 @@ if (RUN_PAPER_TABLES) local({
     }
     writeLines(table_shell(outcome_header("Cell"), body,
       "Fake-timing placebos: events shifted 3--5 years early, pre-event data only", "tab:fake_timing",
-      paste0("Each treated municipality is assigned a placebo event 3, 4 or 5 years before its real one and only data preceding the real event enter, so every coefficient should be null. ",
+      paste0("Each treated municipality is assigned a placebo event 3, 4, or 5 years before its real one and only data preceding the real event enter, so every coefficient should be null. ",
              "The three panels share municipalities and overlapping windows, so they are consistency checks rather than independent tests, and eligibility varies with the shift. SE in parens. ",
              stars_note),
       ncols), file.path(TABLE_DIR, "fake_timing.tex"))
@@ -577,7 +578,7 @@ if (RUN_PAPER_TABLES) local({
     writeLines(table_shell(outcome_header("Group"), body,
       "Cumulative effect at $k=+5$ by group, de Chaisemartin and D'Haultf\\oe uille estimator", "tab:dcdh_results",
       paste0("Effects are levels at the realized dose, not per-point slopes, so compare them to the linear ACR times the group's mean dose. The per-pp row is already dose-normalized. Larger placebo $p$ means no detectable pre-trend. ",
-             "Estimated with the \\texttt{continuous} option and analytical standard errors, which the package documentation notes can be liberal, so the standard errors are a lower bound. ",
+             "Estimated with the \\texttt{continuous} option and analytical standard errors, which the package documentation notes can be large, so the standard errors are a lower bound. ",
              "Controls are partialled out within baseline-dose groups, so no control coefficients exist to report. ",
              "$^{*}p<0.10$, $^{**}p<0.05$, $^{***}p<0.01$ (normal approximation)."),
       ncols), file.path(TABLE_DIR, "dcdh_results.tex"))
@@ -757,7 +758,7 @@ if (RUN_FLEX_DOSE_TABLE) local({
     paste0("    \\footnotesize \\textit{Notes:} Each row is the ACR, the average of ACRT$(d)$ weighted by $\\omega(d)$, which puts one weight on each treated municipality at the dose it took. ",
            "The linear row is the headline coefficient. Mean doses: ", paste(dose_notes, collapse = ", "), ". ",
            "The quadratic and spline rows enter the dose as the cumulative change rather than the rate level, which is the same as the headline for a linear term but not for a nonlinear one. ",
-           "Sample, controls, school-district co-treatment, fixed effects and clustering are the headline's, ",
+           "Sample, controls, school-district co-treatment, fixed effects, and clustering are the headline's, ",
            sprintf("$N = %s$. ", formatC(unique(acr_table$n)[1], format = "d", big.mark = ",")),
            "The Inc-nobind cell's 14 treated municipalities cannot identify a spline. ",
            "SE in parens. $^{*}p<0.10$, $^{**}p<0.05$, $^{***}p<0.01$."),
@@ -906,7 +907,7 @@ if (RUN_POOLED_ROBUSTNESS_TABLES) local({
         term_rows(shift_rows, "\\quad Pooled Inc", wanted_term = "direction_muni::Inc:dose_fake"))
     }))
     writeLines(table_lines(body, "Pooled Increase effect at placebo event dates", "tab:pooled_fake_timing",
-      paste("Placebo events 3, 4 or 5 years early, using only data before the real",
+      paste("Placebo events 3, 4, or 5 years early, using only data before the real",
             "change, so every coefficient should be null. Counts fall with the shift",
             "because eligibility needs two placebo pre-years inside the panel. Panels",
             "overlap. SE in parens. $^{*}p<0.10$, $^{**}p<0.05$, $^{***}p<0.01$.")),
@@ -1047,7 +1048,7 @@ if (RUN_ROUTE_TABLE) local({
     "percentage point of the resident rate. SE clustered by municipality in parentheses. Joint",
     "Wald p-value on the four event-study leads in brackets. $N$ is the number of treated",
     "municipalities left in the cell. Routes are assigned from referendum records, the home rule",
-    "and distress lists and the rate register.",
+    "and distress lists, and the rate register.",
     "$^{*}p<0.10$, $^{**}p<0.05$, $^{***}p<0.01$.")
   writeLines(c("\\begin{table}[H]", "  \\centering",
                "  \\caption{Main model without the municipalities on each legal route}", "  \\label{tab:route_drop}",
@@ -1142,12 +1143,106 @@ if (RUN_ROUTE_TABLE) local({
                "    \\bottomrule", "  \\end{tabular}", "  \\vspace{0.3em}", "",
                "  \\begin{minipage}{0.95\\textwidth}",
                paste("    \\footnotesize \\textit{Notes:} The 51 municipalities in the estimation sample with a rate increase.",
-                     "Year is the first increase. The law is hand-classified from referendum records, the home rule list",
+                     "Year is the first increase. The law is hand-classified from referendum records, the home rule list,",
                      "and the itemized rows of the state tax register. Easton's increase was to residents only in 2009,",
                      "and the register itemizes the levy under Act 205 from 2016."),
                "  \\end{minipage}", "\\end{table}"),
              file.path(TABLE_DIR, "route_town_list.tex"))
   message("Saved tables/route_town_list.tex")
+})
+
+# Leave-one-town-out and cohort tables ----
+# Appendix tables for two tests in 3_robustness.R (SECTIONS=leave_one_out,cohort_effects).
+if (RUN_TOWN_COHORT_TABLES) local({
+  loo_path    <- file.path(RESULTS_DIR, "leave_one_out_summary.csv")
+  cohort_path <- file.path(RESULTS_DIR, "cohort_effects.csv")
+  if (!file.exists(loo_path) || !file.exists(cohort_path)) {
+    message("leave-one-out and cohort tables skipped: run 3_robustness.R with SECTIONS=leave_one_out,cohort_effects first")
+    return(invisible())
+  }
+  outcomes <- c("share_live_in", "log_live_and_work", "log_in_commuters", "log_total_jobs")
+  header   <- c("Share live in muni", "Log(work in own muni)", "Log(in-commuters)", "Log(total jobs)")
+  groups   <- c("Pooled Inc" = "Pooled", "Inc-bind" = "Inc-bind", "Inc-becomes" = "Inc-becomes", "Inc-nobind" = "Inc-nobind")
+
+  # Leave one town out: four lines per group (main estimate, range, runs significant, jackknife t)
+  loo <- fread(loo_path) %>% as_tibble()
+  loo_rows <- function(group) {
+    cells <- vapply(outcomes, function(outcome_name) {
+      row <- filter(loo, cell == group, outcome == outcome_name)
+      c(fmt_est(row$main_est), sprintf("[%s, %s]", fmt_est(row$est_min), fmt_est(row$est_max)),
+        sprintf("%d/%d", row$significant_10, row$towns), sprintf("%.2f", row$jackknife_t))
+    }, character(4))
+    line_labels <- c("Main estimate", "Range", "Significant at 10\\%", "Jackknife $t$")
+    c(sprintf("    %s & %s & %s \\\\", c(groups[[group]], "", "", ""), line_labels,
+              apply(cells, 1, paste, collapse = " & ")),
+      if (group != tail(names(groups), 1)) "    \\midrule")
+  }
+  loo_notes <- paste(
+    "Each of the 51 treated municipalities is dropped once and the main model re-estimated. A group's",
+    "runs are the ones that drop one of its own municipalities, and the pooled rows use all 51. Range",
+    "is the lowest and highest estimate across those runs. Significant at 10\\% counts the runs with",
+    "$p<0.10$, SE clustered by municipality. Jackknife $t$ is the main estimate over the jackknife",
+    "standard error from those runs. Control municipalities are never dropped. Estimates are per",
+    "percentage point of the resident rate.")
+  writeLines(c("\\begin{table}[H]", "  \\centering",
+               "  \\caption{Main model leaving out one treated municipality at a time}", "  \\label{tab:leave_one_out}",
+               "  \\singlespacing", "  \\small", "  \\resizebox{\\textwidth}{!}{", "  \\begin{tabular}{llcccc}", "    \\toprule",
+               sprintf("    Group & & %s \\\\", paste(header, collapse = " & ")), "    \\midrule",
+               unlist(lapply(names(groups), loo_rows)), "    \\bottomrule", "  \\end{tabular}", "  }",
+               "  \\vspace{0.3em}", "",
+               "  \\begin{minipage}{0.95\\textwidth}", paste("    \\footnotesize \\textit{Notes:}", loo_notes),
+               "  \\end{minipage}", "\\end{table}"),
+             file.path(TABLE_DIR, "leave_one_out.tex"))
+  message("Saved tables/leave_one_out.tex")
+
+  # Cohort effects: one row per cohort year, two groups side by side, estimate over (SE)
+  cohorts <- fread(cohort_path) %>% as_tibble()
+  cohort_years <- sort(unique(cohorts$cohort))
+  # stars only where a slope rests on three or more municipalities: the clustered SE
+  # on one or two treated municipalities is not reliable
+  min_towns_for_stars <- 3
+  group_cells <- function(group, year) {
+    rows <- filter(cohorts, cell == group, cohort == year)
+    if (!nrow(rows)) return(rbind(c("--", rep("--", length(outcomes))), rep("", length(outcomes) + 1)))
+    rows <- rows[match(outcomes, rows$outcome), ]
+    stars <- if (rows$treated_towns[1] >= min_towns_for_stars) sig_stars(rows$p) else rep("", nrow(rows))
+    rbind(c(as.character(rows$treated_towns[1]), paste0(fmt_est(rows$est), ifelse(stars == "", "", paste0("\\sym{", stars, "}")))),
+          c("", fmt_se(rows$se)))
+  }
+  short_header <- c("Share", "Live and work", "In-commuters", "Total jobs")
+  write_cohort_table <- function(pair, label_id, out_name) {
+    body <- unlist(lapply(cohort_years, function(year) {
+      cells <- do.call(cbind, lapply(pair, group_cells, year = year))
+      c(sprintf("    %d & %s \\\\", year, paste(cells[1, ], collapse = " & ")),
+        sprintf("     & %s \\\\", paste(cells[2, ], collapse = " & ")))
+    }))
+    observations <- vapply(outcomes, function(outcome_name)
+      fmt_n(filter(cohorts, outcome == outcome_name)$n[1]), character(1))
+    cohort_notes <- paste(
+      "The main model with one slope on the resident rate for each cohort, the year of a municipality's",
+      "first increase, in place of one slope per group. Fixed effects, controls, and the school district",
+      "term are those of the main model and are shared across cohorts. Estimates are per percentage point",
+      "of the resident rate. SE clustered by municipality in parentheses. Treated is the number of",
+      "municipalities behind the slope. Stars are shown only for cohorts with three or more treated",
+      "municipalities, since a clustered SE on one or two is not reliable.",
+      "$^{*}p<0.10$, $^{**}p<0.05$, $^{***}p<0.01$.")
+    writeLines(c("\\begin{table}[H]", "  \\centering",
+                 sprintf("  \\caption{Effects by cohort: %s and %s}", groups[[pair[1]]], groups[[pair[2]]]),
+                 sprintf("  \\label{%s}", label_id),
+                 "  \\singlespacing", "  \\footnotesize", "  \\resizebox{\\textwidth}{!}{", "  \\begin{tabular}{lcccccccccc}", "    \\toprule",
+                 sprintf("     & \\multicolumn{5}{c}{%s} & \\multicolumn{5}{c}{%s} \\\\", groups[[pair[1]]], groups[[pair[2]]]),
+                 "    \\cmidrule(lr){2-6} \\cmidrule(lr){7-11}",
+                 sprintf("    Cohort & %s \\\\", paste(rep(paste(c("Treated", short_header), collapse = " & "), 2), collapse = " & ")),
+                 "    \\midrule", body, "    \\midrule",
+                 sprintf("    Observations & & %s & & %s \\\\", paste(observations, collapse = " & "), paste(observations, collapse = " & ")),
+                 "    \\bottomrule", "  \\end{tabular}", "  }", "  \\vspace{0.3em}", "",
+                 "  \\begin{minipage}{0.95\\textwidth}", paste("    \\footnotesize \\textit{Notes:}", cohort_notes),
+                 "  \\end{minipage}", "\\end{table}"),
+               file.path(TABLE_DIR, out_name))
+    message("Saved tables/", out_name)
+  }
+  write_cohort_table(c("Pooled Inc", "Inc-bind"), "tab:cohort_pooled_bind", "cohort_effects_pooled_bind.tex")
+  write_cohort_table(c("Inc-becomes", "Inc-nobind"), "tab:cohort_becomes_nobind", "cohort_effects_becomes_nobind.tex")
 })
 
 # print the reader-facing cell names in every table

@@ -22,11 +22,13 @@ RUN_DCDH_BYCELL <- TRUE && run_section("dcdh_bycell")  # ~30 min
 RUN_ACT32       <- TRUE && run_section("act32")
 RUN_ACT47       <- TRUE && run_section("act47")
 RUN_ROUTE_DROP  <- TRUE && run_section("route_drop")  # headline and pooled without each legal route's towns
+RUN_COHORT_EFFECTS <- "cohort_effects" %in% SECTIONS  # test, not in the paper: main model with one slope per cohort
+RUN_LEAVE_ONE_OUT  <- "leave_one_out" %in% SECTIONS   # test, not in the paper: main model without each treated town, with a jackknife
 RUN_PRETREND_BATTERY <- TRUE && run_section("battery")   # 4-test battery per cell (moved from stage 03)
 # DROPPED FROM THE PAPER 2026-07-30. Section 6.5 (dose-permutation
 # randomization inference) was cut, so this block no longer feeds anything.
 # The code is left in place, gated off, rather than deleted.
-RUN_DOSE_PERMUTATION <- FALSE  # randomization inference: shuffle dose magnitudes (~15 min)
+RUN_DOSE_PERMUTATION <- "dose_permutation" %in% SECTIONS  # runs only when named: shuffle dose magnitudes (~15 min)
 RUN_FAKE_TIMING      <- TRUE && run_section("fake_timing")   # placebo cohorts 4 years early, pre-event data only
 RUN_POOLED_ROBUSTNESS <- TRUE && run_section("pooled_robustness")  # the same battery, run on the pooled Inc specification
 RUN_EVENT_BY_EVENT   <- FALSE  # PARKED 2026-10-29, not in the paper: one ATT per treated municipality (Cengiz et al. 2019, Online Appendix C)
@@ -556,6 +558,132 @@ if (RUN_ROUTE_DROP) local({
   fwrite(es_summary, file.path(RESULTS_DIR, "route_drop_es_att.csv"))
   fwrite(es_coefs, file.path(RESULTS_DIR, "route_drop_es_coefs.csv"))
   message("Saved data/results/route_drop_robustness.csv, route_drop_es_att.csv, route_drop_es_coefs.csv")
+})
+
+# Cohort effects and leave-one-town-out ----
+# Two tests of how much the main estimates rest on a few towns or a few years.
+# Not in the paper: they run only when named (SECTIONS=cohort_effects,leave_one_out).
+if (RUN_COHORT_EFFECTS || RUN_LEAVE_ONE_OUT) {
+  main_outcomes <- c("share_live_in", "log_live_and_work", "log_in_commuters", "log_total_jobs")
+  # the main model's rows: the school-district dose is zero where the district has no event
+  main_cols <- c("muni", "stack", "stack_muni", "stack_year", FE_VARS, "treat_cell", "increase",
+                 "dose_stack", "cell_sd", "increase_sd", "dose_sd", ctrls)
+  # only the model's columns are kept, so each worker's copy of the data stays small
+  main_stack <- as_tibble(stk_muni) %>%
+    mutate(dose_sd = coalesce(dose_sd, 0),
+           cell_sd = factor(cell_sd, levels = cell_levels),
+           increase = if_else(as.character(treat_cell) == "NC", "NC", "Inc"),
+           increase_sd = if_else(as.character(cell_sd) == "NC", "NC", "Inc")) %>%
+    select(all_of(c(main_cols, main_outcomes)))
+  # the two right-hand sides after the municipal dose term: by cell and pooled
+  by_cell_tail <- paste0(" + i(cell_sd, dose_sd, ref = 'NC') + ", ctrls_str, " | ", FE_STACK)
+  pooled_tail  <- paste0(" + i(increase_sd, dose_sd, ref = 'NC') + ", ctrls_str, " | ", FE_STACK)
+  dose_coefs <- function(model, pattern) as_tibble(model$coeftable, rownames = "term") %>%
+    filter(grepl(pattern, term)) %>% rename(est = Estimate, se = `Std. Error`, p = `Pr(>|t|)`)
+}
+
+if (RUN_COHORT_EFFECTS) local({
+  # the main model with one dose slope per cohort (year of the first increase) in place
+  # of one per cell. The fixed effects, controls and school-district term are unchanged
+  # and shared across cohorts, so the cohort slopes average back to the main estimate.
+  cohort_data <- main_stack %>%
+    mutate(cell_cohort = if_else(increase == "Inc", paste(treat_cell, stack), "NC"),
+           inc_cohort  = if_else(increase == "Inc", paste("Inc", stack), "NC"))
+
+  fit_cohorts <- function(outcome) {
+    model_data <- cohort_data %>%
+      select(all_of(c(main_cols, "cell_cohort", "inc_cohort", outcome))) %>%
+      filter(complete.cases(.))
+    by_cell <- feols(as.formula(paste0(outcome, " ~ i(cell_cohort, dose_stack, ref = 'NC')", by_cell_tail)),
+                     data = model_data, cluster = ~muni)
+    pooled <- feols(as.formula(paste0(outcome, " ~ i(inc_cohort, dose_stack, ref = 'NC')", pooled_tail)),
+                    data = model_data, cluster = ~muni)
+    # towns behind each slope: a slope on one or two towns has no reliable standard error
+    # the dose is the rate level, so a town's increase is its highest rate in the window
+    # less its lowest. A per-point slope on a small increase is noisy.
+    towns <- model_data %>% filter(increase == "Inc") %>%
+      group_by(muni, cohort = stack, cell = as.character(treat_cell)) %>%
+      summarise(increase_size = max(dose_stack) - min(dose_stack), .groups = "drop")
+    town_counts <- bind_rows(
+      towns %>% group_by(cell, cohort) %>%
+        summarise(treated_towns = n(), avg_increase = mean(increase_size), .groups = "drop"),
+      towns %>% group_by(cohort) %>%
+        summarise(treated_towns = n(), avg_increase = mean(increase_size), .groups = "drop") %>%
+        mutate(cell = "Pooled Inc"))
+    bind_rows(
+      dose_coefs(by_cell, "^cell_cohort::") %>%
+        mutate(group = sub("^cell_cohort::(.+):dose_stack$", "\\1", term),
+               cell = sub(" [0-9]{4}$", "", group)),
+      dose_coefs(pooled, "^inc_cohort::") %>%
+        mutate(group = sub("^inc_cohort::(.+):dose_stack$", "\\1", term), cell = "Pooled Inc")) %>%
+      mutate(cohort = as.integer(sub("^.* ", "", group)), outcome = outcome, n = nobs(by_cell)) %>%
+      left_join(town_counts, by = c("cell", "cohort")) %>%
+      select(outcome, cell, cohort, treated_towns, avg_increase, est, se, p, n)
+  }
+
+  tasks <- lapply(main_outcomes, function(outcome) function() fit_cohorts(outcome))
+  results <- bind_rows(par_tasks(tasks, label = "cohort_effects")) %>% arrange(outcome, cell, cohort)
+  fwrite(results, file.path(RESULTS_DIR, "cohort_effects.csv"))
+  print(results %>% filter(outcome == "log_live_and_work") %>%
+          mutate(across(c(est, se, p), ~ round(.x, 3))), n = Inf)
+  message("Saved data/results/cohort_effects.csv")
+})
+
+if (RUN_LEAVE_ONE_OUT) local({
+  # the main model 51 more times, each time without one treated town
+  towns <- main_stack %>% filter(increase == "Inc") %>%
+    distinct(muni, own_cell = as.character(treat_cell))
+  route_path <- file.path(RAW_DIR, "pa_legal_routes", "treated_town_routes.csv")
+  town_names <- if (file.exists(route_path)) {
+    fread(route_path, colClasses = list(character = "muni")) %>% as_tibble() %>% distinct(muni, municipality)
+  } else tibble(muni = character(), municipality = character())
+
+  fit_without <- function(drop_muni, outcome) {
+    # a dropped town leaves the sample: it raised its rate, so it is not a control
+    sample <- filter(main_stack, muni != drop_muni)
+    # a stack whose only treated town is dropped is controls only, so it goes too
+    live_stacks <- unique(sample$stack[sample$increase == "Inc"])
+    model_data <- sample %>%
+      filter(stack %in% live_stacks) %>%
+      select(all_of(c(main_cols, outcome))) %>%
+      filter(complete.cases(.))
+    by_cell <- feols(as.formula(paste0(outcome, " ~ i(treat_cell, dose_stack, ref = 'NC')", by_cell_tail)),
+                     data = model_data, cluster = ~muni)
+    pooled <- feols(as.formula(paste0(outcome, " ~ i(increase, dose_stack, ref = 'NC')", pooled_tail)),
+                    data = model_data, cluster = ~muni)
+    bind_rows(
+      dose_coefs(by_cell, "^treat_cell::") %>% mutate(cell = sub("^treat_cell::([^:]+):.*$", "\\1", term)),
+      dose_coefs(pooled, "^increase::Inc") %>% mutate(cell = "Pooled Inc")) %>%
+      transmute(dropped = drop_muni, outcome = outcome, cell, est, se, p, n = nobs(by_cell))
+  }
+
+  # "None" matches no town, so that run is the main model
+  grid <- expand.grid(dropped = c("None", towns$muni), outcome = main_outcomes, stringsAsFactors = FALSE)
+  tasks <- lapply(seq_len(nrow(grid)), function(row) {
+    drop_muni <- grid$dropped[row]; outcome <- grid$outcome[row]
+    function() fit_without(drop_muni, outcome)
+  })
+  fits <- bind_rows(par_tasks(tasks, label = "leave_one_out", max_workers = 3)) %>%
+    left_join(towns, by = c("dropped" = "muni")) %>%
+    left_join(town_names, by = c("dropped" = "muni"))
+  fwrite(fits, file.path(RESULTS_DIR, "leave_one_out_fits.csv"))
+
+  main_fit <- fits %>% filter(dropped == "None") %>% select(outcome, cell, main_est = est, main_se = se)
+  # a cell's leave-outs are its own towns; the pooled estimate uses all of them.
+  # Jackknife over the treated towns only: the control towns are never left out.
+  summary <- fits %>%
+    filter(dropped != "None", cell == "Pooled Inc" | cell == own_cell) %>%
+    group_by(outcome, cell) %>%
+    summarise(towns = n(), est_min = min(est), est_max = max(est),
+              town_at_min = municipality[which.min(est)], town_at_max = municipality[which.max(est)],
+              significant_10 = sum(p < 0.10),
+              jackknife_se = sqrt((n() - 1) / n() * sum((est - mean(est))^2)),
+              .groups = "drop") %>%
+    left_join(main_fit, by = c("outcome", "cell")) %>%
+    mutate(jackknife_t = main_est / jackknife_se)
+  fwrite(summary, file.path(RESULTS_DIR, "leave_one_out_summary.csv"))
+  print(summary %>% mutate(across(where(is.numeric), ~ round(.x, 3))), n = Inf, width = Inf)
+  message("Saved data/results/leave_one_out_fits.csv, leave_one_out_summary.csv")
 })
 
 # Pre-trend battery ----
