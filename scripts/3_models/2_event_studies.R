@@ -18,6 +18,7 @@ setFixest_etable(signif.code = c("***" = 0.01, "**" = 0.05, "*" = 0.1))
 RUN_HEADLINE_ES <- TRUE && run_section("headline_es")
 RUN_POOLED_ES   <- TRUE && run_section("pooled_es")
 RUN_DROP_CONTROLS_ES <- "drop_controls" %in% SECTIONS  # test, not in the paper: cell event studies without the budget shares, without the property rates, and without both. Runs only when asked for by name.
+RUN_RESIDENT_SIDE_ES <- TRUE && run_section("resident_side")  # appendix: cell event studies for live and work, residents who commute out, and employed residents
 
 # Shared setup ----
 env <- build_headline_env()
@@ -33,7 +34,7 @@ cell_levels <- c("NC", "Inc-bind", "Inc-becomes", "Inc-nobind",
 # Each town is tagged with the total increase it eventually got (its realized
 # dose). If towns headed for bigger increases were already drifting before the
 # change, the pre-change years will show it.
-if (RUN_HEADLINE_ES || RUN_POOLED_ES || RUN_DROP_CONTROLS_ES) {
+if (RUN_HEADLINE_ES || RUN_POOLED_ES || RUN_DROP_CONTROLS_ES || RUN_RESIDENT_SIDE_ES) {
   es_panel <- add_realized_dose(copy(panel), K = K_stack)
 
   build_es_stack <- function(data, K = K_stack) {
@@ -172,6 +173,94 @@ if (RUN_DROP_CONTROLS_ES) local({
   compare <- bind_rows(rows)
   fwrite(compare, file.path(RESULTS_DIR, "headline_es_drop_controls_compare.csv"))
   print(as.data.frame(mutate(compare, across(where(is.double), ~ round(.x, 4)))))
+})
+
+# Resident-side event studies ----
+# Where the live-and-work loss goes, year by year. Employed residents = live and
+# work + residents who commute out. Each of the three is run in logs and as a
+# count per employed resident the year before the event. In the second form the
+# two pieces sum to the total at every event year.
+# Outputs -> data/results/resident_side_es_coefs.csv, resident_side_es_att.csv,
+#            figures/resident_side_es_log.png, resident_side_es_per_resident.png
+if (RUN_RESIDENT_SIDE_ES) local({
+  model_cols <- c("muni", "year", "stack", "stack_muni", "stack_year", FE_VARS, "treat_cell_muni",
+                  "realized_dose_muni", "dose_stack", "rel", "cell_sd", "dose_sd", ctrls)
+  log_outcomes <- c("log_live_and_work", "log_out_commuters", "log_total_residents")
+  before_event <- as_tibble(es_stack) %>%
+    filter(rel == -1) %>%
+    select(stack, muni, residents_before = total_residents)
+  resident_stack <- as_tibble(es_stack) %>%
+    select(all_of(c(model_cols, log_outcomes, "live_and_work", "out_commuters", "total_residents"))) %>%
+    left_join(before_event, by = c("stack", "muni")) %>%
+    # the three per-resident outcomes share one sample so they sum: a town-year
+    # missing a count is out, and so is a town with no count the year before its event
+    mutate(counts_complete = !is.na(live_and_work) & !is.na(out_commuters) & !is.na(total_residents) &
+             !is.na(residents_before) & residents_before > 0,
+           live_work_per_resident   = if_else(counts_complete, live_and_work / residents_before, NA_real_),
+           commute_out_per_resident = if_else(counts_complete, out_commuters / residents_before, NA_real_),
+           residents_per_resident   = if_else(counts_complete, total_residents / residents_before, NA_real_))
+
+  outcomes <- tribble(
+    ~outcome,                   ~scale,                       ~piece,
+    "log_live_and_work",        "Log",                        "Live and work",
+    "log_out_commuters",        "Log",                        "Commute out",
+    "log_total_residents",      "Log",                        "Employed residents",
+    "live_work_per_resident",   "Per pre-event resident",     "Live and work",
+    "commute_out_per_resident", "Per pre-event resident",     "Commute out",
+    "residents_per_resident",   "Per pre-event resident",     "Employed residents")
+  cells <- c("Inc-bind", "Inc-becomes", "Inc-nobind")
+
+  fit_event_study <- function(outcome, cell_name) {
+    model_data <- resident_stack %>%
+      filter(treat_cell_muni %in% c("NC", cell_name)) %>%
+      select(all_of(c(setdiff(model_cols, "stack"), outcome))) %>%
+      filter(complete.cases(.))
+    model <- feols(es_formula(outcome), data = model_data, cluster = ~muni)
+    coefs <- event_coefs(model)
+    wald <- wald_pretrend(model, "^rel::-[2-9]")
+    list(coefs = coefs %>% mutate(outcome = outcome, cell = cell_name, n = nobs(model)),
+         summary = tibble(outcome = outcome, cell = cell_name,
+                          att_pre = mean(coefs$est[coefs$rel <= -2]),
+                          att_post = mean(coefs$est[coefs$rel >= 0 & coefs$rel <= 5]),
+                          att_post_se = mean_se(coefs$se[coefs$rel >= 0 & coefs$rel <= 5]),
+                          est_at_5 = coefs$est[coefs$rel == 5], se_at_5 = coefs$se[coefs$rel == 5],
+                          wald_pre_p = wald$p, n = nobs(model),
+                          treated_towns = n_distinct(model_data$muni[model_data$treat_cell_muni == cell_name])))
+  }
+  grid <- expand.grid(outcome = outcomes$outcome, cell = cells, stringsAsFactors = FALSE)
+  tasks <- lapply(seq_len(nrow(grid)), function(row) {
+    outcome <- grid$outcome[row]; cell_name <- grid$cell[row]
+    function() fit_event_study(outcome, cell_name)
+  })
+  fits <- par_tasks(tasks, label = "resident_side_es", max_workers = 3)
+  coefs <- bind_rows(lapply(fits, `[[`, "coefs")) %>% left_join(outcomes, by = "outcome")
+  es_summary <- bind_rows(lapply(fits, `[[`, "summary")) %>% left_join(outcomes, by = "outcome")
+  fwrite(coefs, file.path(RESULTS_DIR, "resident_side_es_coefs.csv"))
+  fwrite(es_summary, file.path(RESULTS_DIR, "resident_side_es_att.csv"))
+  print(es_summary %>% select(scale, cell, piece, att_pre, att_post, att_post_se, est_at_5, se_at_5, wald_pre_p, n, treated_towns) %>%
+          arrange(scale, match(cell, cells)) %>%
+          mutate(across(where(is.double), ~ round(.x, 3))), n = Inf, width = Inf)
+
+  # one figure per scale: a row per piece, a column per group, the year before the event set to zero
+  reference_year <- distinct(coefs, outcome, scale, piece, cell) %>% mutate(rel = -1L, est = 0, se = 0)
+  plot_rows <- bind_rows(coefs, reference_year) %>%
+    mutate(piece = factor(piece, levels = unique(outcomes$piece)),
+           group = factor(cell_name(cell), levels = cell_name(cells)))
+  for (scale_name in unique(outcomes$scale)) {
+    figure <- ggplot(filter(plot_rows, scale == scale_name), aes(rel, est)) +
+      geom_hline(yintercept = 0, color = "grey40", linewidth = 0.3) +
+      geom_vline(xintercept = -0.5, color = "grey40", linetype = "dashed", linewidth = 0.3) +
+      geom_errorbar(aes(ymin = est - 1.96 * se, ymax = est + 1.96 * se), width = 0.2, color = PAPER_RED) +
+      geom_line(color = PAPER_RED) + geom_point(color = PAPER_RED, size = 1.5) +
+      facet_grid(piece ~ group, scales = "free_y") +
+      scale_x_continuous(breaks = -5:5) +
+      labs(x = "Years since the first rate increase",
+           y = if (scale_name == "Log") "Log points per point of rate" else "Workers per pre-event employed resident, per point of rate") +
+      theme_paper()
+    file_name <- if (scale_name == "Log") "resident_side_es_log.png" else "resident_side_es_per_resident.png"
+    ggsave(file.path(OUT_DIR, file_name), figure, width = 9, height = 7, dpi = 300)
+  }
+  message("Saved data/results/resident_side_es_coefs.csv, resident_side_es_att.csv and figures/resident_side_es_*.png")
 })
 
 # Pooled realized-dose ES ----

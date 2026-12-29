@@ -886,6 +886,8 @@ if (RUN_FEOLS_ES_BYCELL) local({
   es_stack[, dose_stack := resident_eit]
 
   outcomes <- c("log_live_and_work", "log_in_commuters", "log_total_jobs", "share_live_in")
+  # the appendix figure: live and work next to the two other resident counts
+  resident_outcomes <- c("log_live_and_work", "log_out_commuters", "log_total_residents")
   groups <- list(pooled = c("Inc-bind", "Inc-becomes", "Inc-nobind"), incbind = "Inc-bind", incbecomes = "Inc-becomes")
   coef_rows <- list()
   for (group_name in names(groups)) {
@@ -893,7 +895,7 @@ if (RUN_FEOLS_ES_BYCELL) local({
     group_dose <- es_stack$realized_dose_muni[es_stack$treat_cell_muni %in% group_cells &
                                                 es_stack$realized_dose_muni > 0]
     mean_dose <- mean(group_dose, na.rm = TRUE)   # effects are shown for this typical increase, like dCDH
-    for (outcome in outcomes) {
+    for (outcome in union(outcomes, resident_outcomes)) {
       model_data <- es_stack %>%
         filter(treat_cell_muni %in% c("NC", group_cells)) %>%
         select(all_of(c("muni", "rel", "stack_muni", "stack_year", FE_VARS, "treat_cell_muni",
@@ -915,13 +917,14 @@ if (RUN_FEOLS_ES_BYCELL) local({
                              mutate(rel = -1L, beta = 0, se = 0, .before = mean_dose)) %>%
     mutate(est = beta * mean_dose, lo = (beta - 1.96 * se) * mean_dose, hi = (beta + 1.96 * se) * mean_dose) %>%
     filter(rel >= -5, rel <= 5)
-  fwrite(event_study, file.path(RESULTS_DIR, "feols_es_bycell.csv"))
+  fwrite(filter(event_study, outcome %in% outcomes), file.path(RESULTS_DIR, "feols_es_bycell.csv"))
+  fwrite(filter(event_study, outcome %in% resident_outcomes), file.path(RESULTS_DIR, "feols_es_resident_side.csv"))
 
   outcome_labels <- c(log_live_and_work = "Log(work in own muni)", log_in_commuters = "Log(in-commuters)",
                       log_total_jobs = "Log(total jobs)", share_live_in = "Share live in muni")
   group_labels <- c(pooled = "Pooled Increase", incbind = cell_name("Inc-bind"), incbecomes = cell_name("Inc-becomes"))
   group_colors <- setNames(c("#4d4d4d", "#b2182b", "#2166ac"), group_labels)
-  plot_data <- mutate(event_study, outcome_label = outcome_labels[outcome],
+  plot_data <- mutate(filter(event_study, outcome %in% outcomes), outcome_label = outcome_labels[outcome],
                       group_label = factor(group_labels[group], levels = group_labels))
   plot <- ggplot(plot_data, aes(rel, est, color = group_label, fill = group_label)) +
     geom_hline(yintercept = 0, linetype = "dashed", color = "grey50") +
@@ -934,6 +937,24 @@ if (RUN_FEOLS_ES_BYCELL) local({
     labs(x = "periods since rate change", y = "effect at mean dose") +
     theme_bw(base_size = 10) + theme(legend.position = "bottom")
   ggsave(file.path(OUT_DIR, "feols_es_bycell.png"), plot, width = 9, height = 6, dpi = 300)
+
+  # the same figure for the three resident counts, panels in the order of the appendix table
+  resident_labels <- c(log_live_and_work = "Log(work in own muni)", log_out_commuters = "Log(residents who commute out)",
+                       log_total_residents = "Log(employed residents)")
+  resident_plot_data <- filter(event_study, outcome %in% resident_outcomes) %>%
+    mutate(outcome_label = factor(resident_labels[outcome], levels = resident_labels),
+           group_label = factor(group_labels[group], levels = group_labels))
+  resident_plot <- ggplot(resident_plot_data, aes(rel, est, color = group_label, fill = group_label)) +
+    geom_hline(yintercept = 0, linetype = "dashed", color = "grey50") +
+    geom_vline(xintercept = -0.5, linetype = "dotted", color = "grey60") +
+    geom_ribbon(aes(ymin = lo, ymax = hi), alpha = 0.12, color = NA) +
+    geom_line() + geom_point(size = 1) +
+    facet_wrap(~ outcome_label, scales = "free_y", nrow = 1) +
+    scale_color_manual(values = group_colors, name = NULL) +
+    scale_fill_manual(values = group_colors, name = NULL) +
+    labs(x = "periods since rate change", y = "effect at mean dose") +
+    theme_bw(base_size = 10) + theme(legend.position = "bottom")
+  ggsave(file.path(OUT_DIR, "feols_es_resident_side.png"), resident_plot, width = 9, height = 3.8, dpi = 300)
   event_study %>% filter(rel %in% c(-2, 3)) %>%
     transmute(group, outcome, rel, est = round(est, 3)) %>% arrange(group, outcome, rel) %>% print()
 })

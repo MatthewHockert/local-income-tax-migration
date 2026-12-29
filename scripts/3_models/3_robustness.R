@@ -24,6 +24,7 @@ RUN_ACT47       <- TRUE && run_section("act47")
 RUN_ROUTE_DROP  <- TRUE && run_section("route_drop")  # headline and pooled without each legal route's towns
 RUN_COHORT_EFFECTS <- "cohort_effects" %in% SECTIONS  # test, not in the paper: main model with one slope per cohort
 RUN_LEAVE_ONE_OUT  <- "leave_one_out" %in% SECTIONS   # test, not in the paper: main model without each treated town, with a jackknife
+RUN_ADDING_UP      <- "adding_up" %in% SECTIONS       # test, not in the paper: where the live-and-work loss goes, in counts that sum
 RUN_PRETREND_BATTERY <- TRUE && run_section("battery")   # 4-test battery per cell (moved from stage 03)
 # DROPPED FROM THE PAPER 2026-07-30. Section 6.5 (dose-permutation
 # randomization inference) was cut, so this block no longer feeds anything.
@@ -563,18 +564,20 @@ if (RUN_ROUTE_DROP) local({
 # Cohort effects and leave-one-town-out ----
 # Two tests of how much the main estimates rest on a few towns or a few years.
 # Not in the paper: they run only when named (SECTIONS=cohort_effects,leave_one_out).
-if (RUN_COHORT_EFFECTS || RUN_LEAVE_ONE_OUT) {
+if (RUN_COHORT_EFFECTS || RUN_LEAVE_ONE_OUT || RUN_ADDING_UP) {
   main_outcomes <- c("share_live_in", "log_live_and_work", "log_in_commuters", "log_total_jobs")
   # the main model's rows: the school-district dose is zero where the district has no event
   main_cols <- c("muni", "stack", "stack_muni", "stack_year", FE_VARS, "treat_cell", "increase",
                  "dose_stack", "cell_sd", "increase_sd", "dose_sd", ctrls)
+  # the raw counts behind the outcomes, used by the adding-up test
+  count_cols <- c("year", "live_and_work", "out_commuters", "total_residents", "in_commuters", "total_jobs")
   # only the model's columns are kept, so each worker's copy of the data stays small
   main_stack <- as_tibble(stk_muni) %>%
     mutate(dose_sd = coalesce(dose_sd, 0),
            cell_sd = factor(cell_sd, levels = cell_levels),
            increase = if_else(as.character(treat_cell) == "NC", "NC", "Inc"),
            increase_sd = if_else(as.character(cell_sd) == "NC", "NC", "Inc")) %>%
-    select(all_of(c(main_cols, main_outcomes)))
+    select(all_of(c(main_cols, main_outcomes, count_cols)))
   # the two right-hand sides after the municipal dose term: by cell and pooled
   by_cell_tail <- paste0(" + i(cell_sd, dose_sd, ref = 'NC') + ", ctrls_str, " | ", FE_STACK)
   pooled_tail  <- paste0(" + i(increase_sd, dose_sd, ref = 'NC') + ", ctrls_str, " | ", FE_STACK)
@@ -684,6 +687,77 @@ if (RUN_LEAVE_ONE_OUT) local({
   fwrite(summary, file.path(RESULTS_DIR, "leave_one_out_summary.csv"))
   print(summary %>% mutate(across(where(is.numeric), ~ round(.x, 3))), n = Inf, width = Inf)
   message("Saved data/results/leave_one_out_fits.csv, leave_one_out_summary.csv")
+})
+
+# Adding-up test ----
+# Where the live-and-work loss goes. Two identities hold in every town-year:
+#   employed residents = live and work + residents working elsewhere
+#   total jobs         = live and work + in-commuters
+# Each count is divided by the town's own level the year before the event, so the
+# slopes are in workers per pre-event resident (or per pre-event job) and the two
+# pieces of a side sum to its total. Not in the paper: runs only when named.
+if (RUN_ADDING_UP) local({
+  before_event <- main_stack %>%
+    filter(year == stack - 1) %>%
+    select(stack, muni, residents_before = total_residents, jobs_before = total_jobs)
+  model_rows <- main_stack %>%
+    select(all_of(c(main_cols, count_cols))) %>%
+    filter(complete.cases(across(all_of(main_cols))))
+  # one sample for all six outcomes, so the pieces sum: a town-year missing any
+  # count is out, and so is a town with no count the year before its event
+  scaled <- model_rows %>%
+    left_join(before_event, by = c("stack", "muni")) %>%
+    filter(!is.na(live_and_work), !is.na(out_commuters), !is.na(total_residents),
+           !is.na(in_commuters), !is.na(total_jobs),
+           !is.na(residents_before), residents_before > 0, !is.na(jobs_before), jobs_before > 0) %>%
+    mutate(live_work_per_resident      = live_and_work / residents_before,
+           work_elsewhere_per_resident = out_commuters / residents_before,
+           residents_per_resident      = total_residents / residents_before,
+           live_work_per_job           = live_and_work / jobs_before,
+           in_commuters_per_job        = in_commuters / jobs_before,
+           jobs_per_job                = total_jobs / jobs_before)
+  message("  adding-up sample: ", format(nrow(scaled), big.mark = ","), " of ",
+          format(nrow(model_rows), big.mark = ","), " model rows, ",
+          n_distinct(scaled$muni[scaled$increase == "Inc"]), " treated towns")
+
+  pieces <- tribble(
+    ~outcome,                      ~side,       ~piece,
+    "live_work_per_resident",      "residents", "Live and work",
+    "work_elsewhere_per_resident", "residents", "Work elsewhere",
+    "residents_per_resident",      "residents", "Employed residents (total)",
+    "live_work_per_job",           "jobs",      "Live and work",
+    "in_commuters_per_job",        "jobs",      "In-commuters",
+    "jobs_per_job",                "jobs",      "Total jobs (total)")
+
+  fit_piece <- function(outcome) {
+    by_cell <- feols(as.formula(paste0(outcome, " ~ i(treat_cell, dose_stack, ref = 'NC')", by_cell_tail)),
+                     data = scaled, cluster = ~muni)
+    pooled <- feols(as.formula(paste0(outcome, " ~ i(increase, dose_stack, ref = 'NC')", pooled_tail)),
+                    data = scaled, cluster = ~muni)
+    bind_rows(
+      dose_coefs(by_cell, "^treat_cell::") %>% mutate(cell = sub("^treat_cell::([^:]+):.*$", "\\1", term)),
+      dose_coefs(pooled, "^increase::Inc") %>% mutate(cell = "Pooled Inc")) %>%
+      transmute(outcome = outcome, cell, est, se, p, n = nobs(by_cell))
+  }
+  tasks <- lapply(pieces$outcome, function(outcome) function() fit_piece(outcome))
+  fits <- bind_rows(par_tasks(tasks, label = "adding_up", max_workers = 3)) %>%
+    left_join(pieces, by = "outcome") %>%
+    mutate(cell = factor(cell, levels = c("Pooled Inc", "Inc-bind", "Inc-becomes", "Inc-nobind"))) %>%
+    arrange(side, cell, match(outcome, pieces$outcome))
+  fwrite(fits, file.path(RESULTS_DIR, "adding_up.csv"))
+
+  # the check: within a side and cell, the two pieces minus the total should be zero
+  sums <- fits %>%
+    group_by(side, cell) %>%
+    summarise(live_and_work = est[piece == "Live and work"],
+              other_piece = est[!grepl("Live and work|total", piece)],
+              total = est[grepl("total", piece)],
+              gap = live_and_work + other_piece - total,
+              share_offset_by_other_piece = -other_piece / live_and_work, .groups = "drop")
+  print(fits %>% select(side, cell, piece, est, se, p, n) %>%
+          mutate(across(c(est, se, p), ~ round(.x, 4))), n = Inf)
+  print(sums %>% mutate(across(where(is.numeric), ~ signif(.x, 3))), n = Inf, width = Inf)
+  message("Saved data/results/adding_up.csv")
 })
 
 # Pre-trend battery ----

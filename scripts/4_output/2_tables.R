@@ -155,7 +155,8 @@ if (RUN_PAPER_TABLES) local({
   # controls and fit statistics.
   write_merged_full_spec_table <- function(coef_csv, diag_csv, ctrl_csv, ctrl_labels,
                                            outcomes, cells, caption, label_id, out_name,
-                                           notes = character(0), wald_dt = NULL, diag_dt_override = NULL) {
+                                           notes = character(0), wald_dt = NULL, diag_dt_override = NULL,
+                                           row_spacing = "0.9") {
     coefs_muni <- read_coefs(coef_csv, side = "muni")
     coefs_sd   <- read_coefs(coef_csv, side = "sd")
     if (is.null(coefs_muni) || nrow(coefs_muni) == 0) {
@@ -199,7 +200,7 @@ if (RUN_PAPER_TABLES) local({
     notes_all <- paste(c(notes,
       "Both rate-setters enter the same joint regression; the table reports both sets of cell$\\times$dose coefficients with the shared fiscal controls.",
       stars_note), collapse = " ")
-    writeLines(table_shell(header, body, caption, label_id, notes_all, ncols),
+    writeLines(table_shell(header, body, caption, label_id, notes_all, ncols, row_spacing),
                file.path(TABLE_DIR, out_name))
   }
 
@@ -457,6 +458,18 @@ if (RUN_PAPER_TABLES) local({
     caption  = "Municipality-level dose-response: muni and SD resident-rate cells with fiscal controls (full spec)",
     label_id = "tab:app_full_muni_cell_results", out_name = "app_full_muni_cell_results.tex",
     notes = muni_notes)
+
+  # The main model on the three resident counts: live and work next to residents
+  # who commute out and all employed residents (appendix)
+  write_merged_full_spec_table(
+    coef_csv = file.path(RESULTS_DIR, "headline_full_table.csv"),
+    diag_csv = file.path(RESULTS_DIR, "headline_diagnostics.csv"),
+    ctrl_csv = file.path(RESULTS_DIR, "headline_full_table.csv"),
+    ctrl_labels = muni_ctrl_labels,
+    outcomes = c("log_live_and_work", "log_out_commuters", "log_total_residents"), cells = cells_main,
+    caption  = "Dose-response on the resident-side outcomes",
+    label_id = "tab:resident_outcomes", out_name = "resident_outcomes.tex",
+    notes = muni_notes, row_spacing = "0.8")  # three columns scale up more than four, so tighter rows keep it on one page
 
   ncols <- length(muni_outcomes)
   outcome_header <- function(first) paste0(first, " & ", paste(outcome_label(muni_outcomes, short = TRUE), collapse = " & "), " \\\\")
