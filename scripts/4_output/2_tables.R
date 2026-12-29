@@ -18,7 +18,7 @@ RUN_PAPER_TABLES   <- TRUE    # all LaTeX table fragments -> tables/
 RUN_INTEXT_NUMBERS <- TRUE    # gates re-pinned to the post-property prose, 2026-08-06
 RUN_FLEX_DOSE_TABLE <- TRUE   # Appendix A flexible-dose ACR table
 RUN_POOLED_ROBUSTNESS_TABLES <- TRUE  # pooled versions of the Section 6 checks
-RUN_VARIANT_TABLE  <- TRUE    # main model next to the R1-R3 sample and slope variants
+RUN_VARIANT_TABLE  <- TRUE    # main model next to the three sample and slope variants
 RUN_ROUTE_TABLE    <- TRUE    # live-and-work estimates with each legal route's towns dropped
 RUN_TOWN_COHORT_TABLES <- TRUE  # leave-one-town-out and cohort tables, skipped if their results are not there
 RUN_WORKBOOK       <- FALSE  # PARKED 2026-10-29, not in the paper: all result CSVs -> results/all_results.xlsx
@@ -961,8 +961,8 @@ if (RUN_POOLED_ROBUSTNESS_TABLES) local({
 if (RUN_VARIANT_TABLE) local({
   outcomes <- c("share_live_in", "log_live_and_work", "log_in_commuters", "log_total_jobs")
   header   <- c("Share live in muni", "Log(work in own muni)", "Log(in-commuters)", "Log(total jobs)")
-  variants <- c(main = "Main", r1_filled = "R1: filled rates kept", r2_noslopes = "R2: no pre-level slopes",
-                r3_balanced = "R3: balanced cohorts 2007--2014")
+  variants <- c(main = "Main", r1_filled = "Filled rates kept", r2_noslopes = "No pre-level slopes",
+                r3_balanced = "Balanced cohorts 2007--2014")
   variant_dir <- function(v) if (v == "main") RESULTS_DIR else file.path(RESULTS_DIR, "variants", v)
   read_variant <- function(v, file) {
     path <- file.path(variant_dir(v), file)
@@ -990,33 +990,40 @@ if (RUN_VARIANT_TABLE) local({
     c(sprintf("    \\multicolumn{5}{l}{\\textit{%s}} \\\\", title),
       unlist(lapply(names(variants), variant_rows, coef_file = coef_file, term_pattern = term_pattern,
                     es_file = es_file, es_filter = es_filter)))
-  body <- c(
-    panel("A. Pooled increase", "pooled_full_table.csv", "direction_muni::Inc:dose_stack",
-          "pooled_es_cousub_att.csv", function(es) filter(es, direction == "Inc")),
-    "    \\midrule",
-    unlist(lapply(c("Inc-bind", "Inc-becomes", "Inc-nobind"), function(cell_name) c(
-      panel(sprintf("%s. %s", c(`Inc-bind` = "B", `Inc-becomes` = "C", `Inc-nobind` = "D")[[cell_name]], cell_name),
-            "headline_full_table.csv", sprintf("treat_cell::%s:dose_stack", cell_name),
-            "headline_es_att.csv", function(es) filter(es, cell == cell_name)),
-      if (cell_name != "Inc-nobind") "    \\midrule"))))
+  pooled_panel <- panel("A. Pooled increase", "pooled_full_table.csv", "direction_muni::Inc:dose_stack",
+                        "pooled_es_cousub_att.csv", function(es) filter(es, direction == "Inc"))
+  cell_panel <- function(cell_name) panel(
+    sprintf("%s. %s", c(`Inc-bind` = "B", `Inc-becomes` = "C", `Inc-nobind` = "D")[[cell_name]], cell_name),
+    "headline_full_table.csv", sprintf("treat_cell::%s:dose_stack", cell_name),
+    "headline_es_att.csv", function(es) filter(es, cell == cell_name))
   notes <- paste(
     "Main drops municipalities whose binding cell, on the municipal or school-district side,",
     "rests on a nonresident rate filled in from a later year, and lets the stack-year fixed",
-    "effects vary with the home rate the year before the increase. R1 keeps the filled rates.",
-    "R2 drops the pre-level slopes. R3 keeps only first increases in 2007 to 2014, which have",
-    "five observed years on each side. R3 has no Inc-nobind municipalities. Estimates are per",
+    "effects vary with the home rate the year before the increase. The second row keeps the",
+    "filled rates. The third drops the pre-level slopes. The fourth keeps only first increases",
+    "in 2007 to 2014, which have five observed years on each side, and has no Inc-nobind",
+    "municipalities. Estimates are per",
     "percentage point of the resident rate. SE clustered by municipality in parentheses. Joint",
     "Wald p-value on the four event-study leads in brackets.",
     "$^{*}p<0.10$, $^{**}p<0.05$, $^{***}p<0.01$.")
-  writeLines(c("\\begin{table}[H]", "  \\centering",
-               "  \\caption{Main model and robustness variants}", "  \\label{tab:variant_robustness}",
-               "  \\small", "  \\resizebox{\\textwidth}{!}{", "  \\begin{tabular}{lcccc}", "    \\toprule",
-               sprintf("    & %s \\\\", paste(header, collapse = " & ")), "    \\midrule",
-               body, "    \\bottomrule", "  \\end{tabular}", "  }", "  \\vspace{0.3em}",
-               "  \\begin{minipage}{0.95\\textwidth}", paste("    \\footnotesize \\textit{Notes:}", notes),
-               "  \\end{minipage}", "\\end{table}"),
-             file.path(TABLE_DIR, "variant_robustness.tex"))
-  message("Saved tables/variant_robustness.tex")
+  # two tables so each fits on a page: pooled and already binding, then the other two groups
+  write_variant_table <- function(body, caption, label_id, out_name) {
+    writeLines(c("\\begin{table}[H]", "  \\centering",
+                 sprintf("  \\caption{%s}", caption), sprintf("  \\label{%s}", label_id),
+                 "  \\small", "  \\resizebox{\\textwidth}{!}{", "  \\begin{tabular}{lcccc}", "    \\toprule",
+                 sprintf("    & %s \\\\", paste(header, collapse = " & ")), "    \\midrule",
+                 body, "    \\bottomrule", "  \\end{tabular}", "  }", "  \\vspace{0.3em}",
+                 "  \\begin{minipage}{0.95\\textwidth}", paste("    \\footnotesize \\textit{Notes:}", notes),
+                 "  \\end{minipage}", "\\end{table}"),
+               file.path(TABLE_DIR, out_name))
+    message("Saved tables/", out_name)
+  }
+  write_variant_table(c(pooled_panel, "    \\midrule", cell_panel("Inc-bind")),
+                      "Main model and robustness variants: pooled increase and Inc-bind",
+                      "tab:variant_robustness", "variant_robustness.tex")
+  write_variant_table(c(cell_panel("Inc-becomes"), "    \\midrule", cell_panel("Inc-nobind")),
+                      "Main model and robustness variants: Inc-becomes and Inc-nobind",
+                      "tab:variant_robustness_cells", "variant_robustness_cells.tex")
 })
 
 # Route exclusion table ----
