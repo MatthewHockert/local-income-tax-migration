@@ -246,7 +246,8 @@ if (RUN_RESIDENT_SIDE_ES) local({
   plot_rows <- bind_rows(coefs, reference_year) %>%
     mutate(piece = factor(piece, levels = unique(outcomes$piece)),
            group = factor(cell_name(cell), levels = cell_name(cells)))
-  for (scale_name in unique(outcomes$scale)) {
+  # the figures folder is shared across variants, so only the main model draws them
+  if (MODEL_VARIANT == "main") for (scale_name in unique(outcomes$scale)) {
     figure <- ggplot(filter(plot_rows, scale == scale_name), aes(rel, est)) +
       geom_hline(yintercept = 0, color = "grey40", linewidth = 0.3) +
       geom_vline(xintercept = -0.5, color = "grey40", linetype = "dashed", linewidth = 0.3) +
